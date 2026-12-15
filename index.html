@@ -84,7 +84,7 @@ button{font:inherit;background:#0f141b;color:var(--ink);border:1px solid var(--l
       <div><span>Call</span><b id="nxCall">–</b></div>
       <div><span>Kalshi Yes bid/ask</span><b id="nxQ">–</b></div>
     </div>
-    <div class="note">The next target is this window's settle. Before a window opens, nothing in the backtest beat a coin flip.</div>
+    <div class="note" id="nxNote">The next target is this window's settle. Before a window opens, nothing in the backtest beat a coin flip.</div>
   </section>
 
   <section class="card">
@@ -291,8 +291,9 @@ function selfTargets(){
   for(const t of [o-W,o]){if(!selfT.has(t)&&now>=t){const a=avgRaw(t/1000-60,t/1000);if(a&&a.n>=45){selfT.set(t,a.avg+offset());try{localStorage.setItem('k15_self',JSON.stringify(Object.fromEntries([...selfT].slice(-8))))}catch(e){}}}}
 }
 let bfTried=new Set(),candleT=new Set();
-async function backfill(){
-  const o=Math.floor(Date.now()/W)*W;if(selfT.has(o)||bfTried.has(o)||Date.now()<o+5000)return;bfTried.add(o);
+async function backfill(){const o0=Math.floor(Date.now()/W)*W;await backfillAt(o0);await backfillAt(o0-W)}
+async function backfillAt(o){
+  if(selfT.has(o)||bfTried.has(o)||Date.now()<o+5000)return;bfTried.add(o);
   const s=(o-60000)/1000,vals=[];
   try{const r=await fetch(`https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60&start=${new Date(o-60000).toISOString()}&end=${new Date(o).toISOString()}`,{cache:'no-store'});const j=await r.json();const c=Array.isArray(j)&&j.find(x=>x[0]===s);if(c)vals.push((+c[1]+ +c[2]+ +c[3]+ +c[4])/4)}catch(e){}
   try{const r=await fetch(`https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1&since=${s-120}`,{cache:'no-store'});const j=await r.json();const k=Object.keys(j.result||{}).find(x=>x!=='last');const c=k&&j.result[k].find(x=>+x[0]===s);if(c)vals.push((+c[1]+ +c[2]+ +c[3]+ +c[4])/4)}catch(e){}
@@ -335,7 +336,11 @@ function render(){selfTargets();if(kalshiOk===false)backfill();
   $('nxTarget').textContent=`${fmt(D.mean,0)} ± ${fmt(zq(.9)*D.sd,0)}`;
   const sdN=Math.sqrt(D.sd*D.sd+sig*sig*900);
   $('nxEnd').textContent=`${fmt(D.mean+zq(.1)*sdN,0)} – ${fmt(D.mean+zq(.9)*sdN,0)}`;
-  $('nxCall').textContent='50/50';
+  const sd15=Math.sqrt(sig2()*900)*S,mv=D.mean-cur.strike,big=left<=180&&Math.abs(mv)>2*sd15;
+  $('nxCall').textContent=big?(mv>0?'DOWN 61%':'UP 61%'):'50/50';$('nxCall').className=big?(mv>0?'down':'up'):'';
+  $('nxNote').textContent=big?`This window is moving ${fmt(Math.abs(mv),0)}, more than twice the usual size. In the past month, the window after a move that big went the other way 61% of the time (71 of 116). That may still be luck, and Kalshi traders may already price it in.`:"The next target is this window's settle. Before a window opens, only one pattern beat a coin flip in the past month: a reversal after a move over twice the usual size.";
+  const pm=hist.find(m=>m.close===cur.open),pk=pm?pm.strike:(selfT.has(cur.open-W)?selfT.get(cur.open-W):null),pmv=pk!=null?cur.strike-pk:null;
+  if(pmv!=null&&Math.abs(pmv)>2*sd15)$('callNote').textContent+=($('callNote').textContent?' · ':'')+`The last window moved ${fmt(Math.abs(pmv),0)} ${pmv>0?'up':'down'}, over twice the usual size. After moves like that, the next window went ${pmv>0?'down':'up'} 61% of the time in the past month.`;
   $('nxQ').textContent=nxt&&nxt.bid!=null?`${Math.round(nxt.bid*100)}¢ / ${Math.round(nxt.ask*100)}¢`:'–';
   drawChart({D,S});
 }
