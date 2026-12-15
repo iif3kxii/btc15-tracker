@@ -204,7 +204,7 @@ async function kget(path){
   catch(e){
     kalshiOk=false;
     const b=$('banner');b.style.display='block';
-    b.textContent='Kalshi\'s data can\'t be read from this page right now, so the target is worked out from the exchange prices (it can differ slightly from Kalshi\'s) and Kalshi\'s own prices aren\'t shown. Keep the page open across a window\'s start to capture its target.';
+    b.textContent='Kalshi\'s data can\'t be read from this page right now, so the target is worked out from the exchange prices (it can differ slightly from Kalshi\'s) and Kalshi\'s own prices aren\'t shown. The current window\'s target comes from 1-minute exchange candles (marked ≈); keep the page open across a window\'s start for a closer one.';
     return null;
   }
 }
@@ -290,8 +290,17 @@ function selfTargets(){
   const now=Date.now(),o=Math.floor(now/W)*W;
   for(const t of [o-W,o]){if(!selfT.has(t)&&now>=t){const a=avgRaw(t/1000-60,t/1000);if(a&&a.n>=45){selfT.set(t,a.avg+offset());try{localStorage.setItem('k15_self',JSON.stringify(Object.fromEntries([...selfT].slice(-8))))}catch(e){}}}}
 }
-function synth(){const o=Math.floor(Date.now()/W)*W;return{ticker:'estimated from exchanges',open:o,close:o+W,strike:selfT.has(o)?selfT.get(o):null,bid:null,ask:null,last:null}}
-function render(){selfTargets();
+let bfTried=new Set(),candleT=new Set();
+async function backfill(){
+  const o=Math.floor(Date.now()/W)*W;if(selfT.has(o)||bfTried.has(o)||Date.now()<o+5000)return;bfTried.add(o);
+  const s=(o-60000)/1000,vals=[];
+  try{const r=await fetch(`https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60&start=${new Date(o-60000).toISOString()}&end=${new Date(o).toISOString()}`,{cache:'no-store'});const j=await r.json();const c=Array.isArray(j)&&j.find(x=>x[0]===s);if(c)vals.push((+c[1]+ +c[2]+ +c[3]+ +c[4])/4)}catch(e){}
+  try{const r=await fetch(`https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1&since=${s-120}`,{cache:'no-store'});const j=await r.json();const k=Object.keys(j.result||{}).find(x=>x!=='last');const c=k&&j.result[k].find(x=>+x[0]===s);if(c)vals.push((+c[1]+ +c[2]+ +c[3]+ +c[4])/4)}catch(e){}
+  if(vals.length){if(!selfT.has(o)){selfT.set(o,vals.reduce((a,b)=>a+b,0)/vals.length+offset());candleT.add(o);try{localStorage.setItem('k15_self',JSON.stringify(Object.fromEntries([...selfT].slice(-8))))}catch(e){}}}
+  else setTimeout(()=>bfTried.delete(o),20000);
+}
+function synth(){const o=Math.floor(Date.now()/W)*W;return{ticker:candleT.has(o)?'target from 1-min candles, approximate':'estimated from exchanges',open:o,close:o+W,strike:selfT.has(o)?selfT.get(o):null,bid:null,ask:null,last:null}}
+function render(){selfTargets();if(kalshiOk===false)backfill();
   tick();chips();
   const raw=rawProxy(),off=offset(),S=raw?raw+off:null,now=Date.now();
   renderVenues(raw);
@@ -304,7 +313,7 @@ function render(){selfTargets();
   $('curTitle').textContent=`${et(cur.open)}–${et(cur.close)} ET`;$('curTicker').textContent=cur.ticker;
   const left=Math.max(0,(cur.close-now)/1000);
   $('left').textContent=`${Math.floor(left/60)}:${String(Math.floor(left%60)).padStart(2,'0')}`;
-  $('target').textContent=fmt(cur.strike);
+  $('target').textContent=fmt(cur.strike)+(candleT.has(cur.open)?' ≈':'');
   const mid=cur.bid!=null&&cur.ask!=null&&cur.ask>0?(cur.bid+cur.ask)/2:cur.last;
   $('kq').textContent=cur.bid!=null?`${Math.round(cur.bid*100)}¢ / ${Math.round(cur.ask*100)}¢`:'–';
   $('kimp').textContent=mid!=null?pct(mid):'–';
