@@ -1,5 +1,5 @@
 # btc15-tracker
 
-A phone page that follows Kalshi's 15-minute Bitcoin (KXBTC15M) windows. It shows the live price against each window's target and gives an up or down lean with a likely settle range.
+A phone page that follows Kalshi's 15-minute up/down crypto windows: BTC, ETH, SOL, XRP, DOGE, BNB, HYPE, NEAR and ZEC (series KX<coin>15M). Pick a coin from the row at the top, or open the page with `?c=ETH` and so on. It shows the live price against each window's target and gives an up or down lean with a likely settle range.
 
-The lean is a statistical estimate, not a reliable prediction. In a test on 666 past windows, nothing known at the open beat a coin flip.
+The lean is a statistical estimate, not a reliable prediction. In tests on past windows (2,682 for BTC, about 1,500 across the other eight coins), nothing known at the open beat a coin flip, apart from one BTC pattern that may be luck.

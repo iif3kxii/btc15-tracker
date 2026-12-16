@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0e1116">
-<title>BTC 15-min tracker</title>
+<title>Kalshi 15-min tracker</title>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#0e1116;--panel:#161b22;--line:#2a313c;--ink:#e8edf3;--mute:#8b95a3;--up:#00b46e;--down:#ff4d4d;--acc:#ffb400}
@@ -44,15 +44,19 @@ th{color:var(--mute);font-weight:600}
 details.card summary{cursor:pointer;font-weight:800;font-size:15px;min-height:28px;list-style-position:inside}
 details p,details li{color:#c9d1db;font-size:14px}
 .note{font-size:12px;color:var(--mute);margin-top:6px}
+.coins{display:flex;gap:6px;overflow-x:auto;margin-top:10px;padding-bottom:2px;-webkit-overflow-scrolling:touch}
+.coins a{flex:none;font-size:13px;font-weight:600;padding:6px 12px;min-height:34px;display:flex;align-items:center;border-radius:99px;border:1px solid var(--line);color:var(--mute);text-decoration:none;background:var(--panel)}
+.coins a.on{color:#0e1116;background:var(--acc);border-color:var(--acc)}
 button{font:inherit;background:#0f141b;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px 14px;min-height:44px}
 </style>
 </head>
 <body>
 <main>
   <div class="row" style="justify-content:space-between">
-    <div><h1>BTC 15-min tracker</h1><div class="sub">Kalshi KXBTC15M · read-only</div></div>
+    <div><h1 id="ttl">BTC 15-min tracker</h1><div class="sub" id="ttlSub">Kalshi KXBTC15M · read-only</div></div>
     <div class="row" id="chips"></div>
   </div>
+  <nav class="coins" id="coins" aria-label="Market"></nav>
   <div class="banner" id="banner"></div>
 
   <section class="card">
@@ -111,33 +115,64 @@ button{font:inherit;background:#0f141b;color:var(--ink);border:1px solid var(--l
   </details>
 
   <details class="card"><summary>How it works</summary>
-    <p><b>Target</b>: average of the 60 one-second CF Benchmarks BRTI prices in the minute before the window opens, which is the previous window's settle. <b>Settle</b>: the same average over the final minute; a tie counts as Up.</p>
-    <p><b>Live price</b>: median of Coinbase, Kraken, Bitstamp and Gemini mid prices, corrected by the gap measured against Kalshi's own numbers.</p>
+    <p><b>Target</b>: average of the 60 one-second CF Benchmarks <span id="idxName">BRTI</span> prices in the minute before the window opens, which is the previous window's settle. <b>Settle</b>: the same average over the final minute; a tie counts as Up.</p>
+    <p><b>Live price</b>: median of the Coinbase, Kraken, Bitstamp and Gemini mid prices that are live for this coin, corrected by the gap measured against Kalshi's own numbers.</p>
     <p><b>Model</b>: drift-free random walk with fat tails, using recent volatility and the part of the final-minute average already locked in.</p>
-    <p><b>Backtest</b>, 666 windows from Dec 8 to 15, 2026: Up won 49.2%; no signal at the open beat a coin flip. No model reliably predicts 15-minute BTC moves.</p>
+    <p><b>Backtest</b>: <span id="btText"></span></p>
   </details>
 </main>
 <script>
 {
+
+const COINS={
+ BTC:{name:'Bitcoin',idx:'BRTI',dp:2,dp0:0,tick:0.01,vol:0.0030,cb:'BTC-USD',kr:['BTC/USD'],krRest:'XBTUSD',bs:'btcusd',gm:'BTCUSD',rev:true,
+  bt:'2,682 windows from Nov 16 to Dec 15, 2026: Up won 47.6% (BTC fell from about $65,000 to $44,000). The one pattern that held up: after a window moved more than twice its usual size, the next one went the other way 61% of the time (71 of 116). It did not show up in the other eight coins, so it may be luck. No model reliably predicts 15-minute moves.'},
+ ETH:{name:'Ethereum',idx:'ETHUSD_RTI',dp:2,dp0:1,tick:0.01,vol:0.0030,cb:'ETH-USD',kr:['ETH/USD'],krRest:'ETHUSD',bs:'ethusd',gm:'ETHUSD',
+  bt:'230 windows from Dec 10 to 15, 2026: Up won 45.2% while ETH fell. After a very big move, the next window reversed 6 of 10 times, too few to mean anything. No model reliably predicts 15-minute moves.'},
+ SOL:{name:'Solana',idx:'SOLUSD_RTI',dp:3,dp0:2,tick:0.0001,vol:0.0028,cb:'SOL-USD',kr:['SOL/USD'],krRest:'SOLUSD',bs:'solusd',gm:'SOLUSD',
+  bt:'184 windows from Dec 13 to 15, 2026: Up won 47.8%. Nothing at the open beat a coin flip. No model reliably predicts 15-minute moves.'},
+ XRP:{name:'XRP',idx:'XRPUSD_RTI',dp:4,dp0:4,tick:0.0001,vol:0.0023,cb:'XRP-USD',kr:['XRP/USD'],krRest:'XRPUSD',bs:'xrpusd',gm:'XRPUSD',
+  bt:'184 windows from Dec 13 to 15, 2026: Up won 46.2%. Kalshi rounds XRP to 4 decimals, so 8 of 184 windows (4%) ended exactly on the target and paid Up; the model counts that. Nothing at the open beat a coin flip.'},
+ DOGE:{name:'Dogecoin',idx:'DOGEUSD_RTI',dp:6,dp0:5,tick:0.0000001,vol:0.0027,cb:'DOGE-USD',kr:['DOGE/USD','XDG/USD'],krRest:'XDGUSD',bs:'dogeusd',gm:'DOGEUSD',
+  bt:'179 windows from Dec 13 to 15, 2026: Up won 47.5%. Nothing at the open beat a coin flip. No model reliably predicts 15-minute moves.'},
+ BNB:{name:'BNB',idx:'BNBUSD_RTI',dp:2,dp0:1,tick:0.01,vol:0.0023,cb:'BNB-USD',kr:['BNB/USD'],krRest:'BNBUSD',bs:'bnbusd',gm:'BNBUSD',
+  bt:'184 windows from Dec 13 to 15, 2026: Up won 42.9% while BNB fell. Nothing at the open beat a coin flip. No model reliably predicts 15-minute moves.'},
+ HYPE:{name:'Hyperliquid',idx:'HYPEUSD_RTI',dp:3,dp0:2,tick:0.0001,vol:0.0037,cb:'HYPE-USD',kr:['HYPE/USD'],krRest:'HYPEUSD',bs:'hypeusd',gm:'HYPEUSD',
+  bt:'184 windows from Dec 13 to 15, 2026: Up won 50.0%. Nothing at the open beat a coin flip. No model reliably predicts 15-minute moves.'},
+ NEAR:{name:'NEAR',idx:'NEARUSD_RTI',dp:4,dp0:3,tick:0.0001,vol:0.0041,cb:'NEAR-USD',kr:['NEAR/USD'],krRest:'NEARUSD',bs:'nearusd',gm:'NEARUSD',
+  bt:'184 windows from Dec 13 to 15, 2026: Up won 42.4% while NEAR fell; 2 windows ended exactly on the target and paid Up. Nothing at the open beat a coin flip.'},
+ ZEC:{name:'Zcash',idx:'ZECUSD_RTI',dp:2,dp0:1,tick:0.0001,vol:0.0057,cb:'ZEC-USD',kr:['ZEC/USD'],krRest:'ZECUSD',bs:'zecusd',gm:'ZECUSD',
+  bt:'184 windows from Dec 13 to 15, 2026: Up won 44.6% while ZEC fell. It moves about twice as much as BTC in 15 minutes. Nothing at the open beat a coin flip.'}
+};
+const COIN=(()=>{const q=(new URLSearchParams(location.search).get('c')||'').toUpperCase();if(COINS[q])return q;try{const s=localStorage.getItem('k15_coin');if(COINS[s])return s}catch(e){}return 'BTC'})();
+try{localStorage.setItem('k15_coin',COIN)}catch(e){}
+const CFG=COINS[COIN],SERIES=`KX${COIN}15M`,DP0=CFG.dp0,PFX=COIN==='BTC'?'k15_':`k15_${COIN}_`;
+document.title=`${COIN} 15-min tracker`;
+document.getElementById('ttl').textContent=`${COIN} 15-min tracker`;
+document.getElementById('ttlSub').textContent=`Kalshi ${SERIES} · ${CFG.name} · read-only`;
+document.getElementById('idxName').textContent=CFG.idx;
+document.getElementById('btText').textContent=CFG.bt;
+{const nav=document.getElementById('coins');for(const c of Object.keys(COINS)){const a=document.createElement('a');a.href='?c='+c;a.textContent=c;if(c===COIN){a.className='on';a.setAttribute('aria-current','page')}nav.appendChild(a)}
+ const on=nav.querySelector('.on');if(on)on.scrollIntoView({inline:'center',block:'nearest'})}
 const DIRECT='https://api.elections.kalshi.com/trade-api/v2';
 const onLocal=/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 let base=onLocal?'/kalshi':DIRECT, kalshiOk=null;
-const W=900000;let selfT=new Map(Object.entries((()=>{try{return JSON.parse(localStorage.getItem('k15_self')||'{}')}catch(e){return{}}})()).map(([k,v])=>[+k,v]));
+const W=900000;let selfT=new Map(Object.entries((()=>{try{return JSON.parse(localStorage.getItem(PFX+'self')||'{}')}catch(e){return{}}})()).map(([k,v])=>[+k,v]));
 const $=id=>document.getElementById(id);
-const fmt=(x,d=2)=>x==null||!isFinite(x)?'–':'$'+x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const fmt=(x,d=CFG.dp)=>x==null||!isFinite(x)?'–':'$'+x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const pct=x=>x==null||!isFinite(x)?'–':(x*100).toFixed(1)+'%';
 const et=ms=>new Date(ms).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'});
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 
 /* ---------- exchange feeds ---------- */
 const venues={
-  Coinbase:{url:'wss://ws-feed.exchange.coinbase.com',sub:{type:'subscribe',product_ids:['BTC-USD'],channels:['ticker']},
+  Coinbase:{url:'wss://ws-feed.exchange.coinbase.com',sub:{type:'subscribe',product_ids:[CFG.cb],channels:['ticker']},
     on(m,v){if(m.type==='ticker'&&m.best_bid){v.bid=+m.best_bid;v.ask=+m.best_ask;v.t=Date.now()}}},
-  Kraken:{url:'wss://ws.kraken.com/v2',sub:{method:'subscribe',params:{channel:'ticker',symbol:['BTC/USD']}},
-    on(m,v){if(m.channel==='ticker'&&m.data&&m.data[0]){v.bid=+m.data[0].bid;v.ask=+m.data[0].ask;v.t=Date.now()}}},
-  Bitstamp:{url:'wss://ws.bitstamp.net',sub:{event:'bts:subscribe',data:{channel:'order_book_btcusd'}},
+  Kraken:{url:'wss://ws.kraken.com/v2',alt:0,get sub(){return{method:'subscribe',params:{channel:'ticker',symbol:[CFG.kr[this.alt%CFG.kr.length]]}}},
+    on(m,v){if(m.method==='subscribe'&&m.success===false&&CFG.kr.length>1&&v.alt<CFG.kr.length-1){v.alt++;v.ws.send(JSON.stringify(v.sub));return}if(m.channel==='ticker'&&m.data&&m.data[0]){v.bid=+m.data[0].bid;v.ask=+m.data[0].ask;v.t=Date.now()}}},
+  Bitstamp:{url:'wss://ws.bitstamp.net',sub:{event:'bts:subscribe',data:{channel:'order_book_'+CFG.bs}},
     on(m,v){const d=m.data;if(m.event==='data'&&d&&d.bids&&d.bids[0]&&d.asks&&d.asks[0]){v.bid=+d.bids[0][0];v.ask=+d.asks[0][0];v.t=Date.now()}}},
-  Gemini:{url:'wss://api.gemini.com/v1/marketdata/BTCUSD?top_of_book=true&trades=false',sub:null,
+  Gemini:{url:`wss://api.gemini.com/v1/marketdata/${CFG.gm}?top_of_book=true&trades=false`,sub:null,
     on(m,v){if(m.type==='update'&&m.events){for(const e of m.events){if(e.type==='change'&&+e.remaining>0){if(e.side==='bid')v.bid=+e.price;else v.ask=+e.price}}if(v.bid&&v.ask)v.t=Date.now()}}}
 };
 for(const [name,v] of Object.entries(venues)){v.name=name;v.retry=1000;open(v)}
@@ -158,7 +193,7 @@ function rawProxy(){
 }
 
 /* ---------- basis (proxy vs Kalshi) ---------- */
-let basis=store.get('k15_basis',[]); // {ts, kind, kalshi, proxy}
+let basis=store.get(PFX+'basis',[]); // {ts, kind, kalshi, proxy}
 function offset(){const g=basis.slice(-8).map(b=>b.kalshi-b.proxy).sort((a,b)=>a-b);if(!g.length)return 0;const n=g.length;return n%2?g[(n-1)/2]:(g[n/2-1]+g[n/2])/2}
 
 /* ---------- 1-second samples ---------- */
@@ -175,7 +210,7 @@ function F4(t){const u=1+t*t/4;return .5+.375*(t/Math.sqrt(u))*(1-t*t/(12*u))}
 function Q4(p){let lo=-60,hi=60;for(let i=0;i<80;i++){const m=(lo+hi)/2;F4(m)<p?lo=m:hi=m}return(lo+hi)/2}
 const SCALE=1.05; // fitted on the backtest
 function zq(p){return Q4(p)/Math.SQRT2*SCALE} // unit-variance t4 quantile
-function cdfUp(K,mean,sd){if(!(sd>0))return mean>=K?1:0;return 1-F4(Math.SQRT2*(K-mean)/(SCALE*sd))}
+function cdfUp(K,mean,sd){K-=CFG.tick/2;if(!(sd>0))return mean>=K?1:0;return 1-F4(Math.SQRT2*(K-mean)/(SCALE*sd))}
 
 let hist=[]; // settled markets ascending
 let sig2Hist=null; // per-second log variance
@@ -184,7 +219,7 @@ function liveSig2(){
   let sum=0,n=0;for(let i=10;i<s.length;i+=10){const r=Math.log(s[i].raw/s[i-10].raw);const dt=s[i].t-s[i-10].t;if(dt>0&&dt<30){sum+=r*r/dt;n++}}
   return n>20?sum/n:null;
 }
-function sig2(){const h=sig2Hist,l=liveSig2();if(h&&l)return .5*h+.5*l;return h||l||Math.pow(0.003,2)/900}
+function sig2(){const h=sig2Hist,l=liveSig2();if(h&&l)return .5*h+.5*l;return h||l||Math.pow(CFG.vol,2)/900}
 
 function settleDist(closeMs,S){
   const v=sig2()*S*S,now=Date.now(),tau=(closeMs-now)/1000,L=60,c=closeMs/1000;
@@ -212,14 +247,14 @@ const num=x=>x==null||x===''?null:+x;
 function norm(m){return{ticker:String(m.ticker||''),open:Date.parse(m.open_time),close:Date.parse(m.close_time),strike:num(m.floor_strike),
   bid:num(m.yes_bid_dollars),ask:num(m.yes_ask_dollars),last:num(m.last_price_dollars),exp:num(m.expiration_value),result:m.result||'',status:m.status||''}}
 async function pollLive(){
-  const n=Math.floor(Date.now()/1000);const j=await kget(`/markets?series_ticker=KXBTC15M&limit=10&min_close_ts=${n}&max_close_ts=${n+1860}`);if(!j||!j.markets)return;
+  const n=Math.floor(Date.now()/1000);const j=await kget(`/markets?series_ticker=${SERIES}&limit=10&min_close_ts=${n}&max_close_ts=${n+1860}`);if(!j||!j.markets)return;
   const now=Date.now(),ms=j.markets.map(norm);
   cur=ms.find(m=>m.open<=now&&now<m.close)||null;
   nxt=cur?ms.find(m=>m.open>=cur.close-1000&&m.ticker!==cur.ticker)||null:ms.filter(m=>m.open>now).sort((a,b)=>a.open-b.open)[0]||null;
   if(kalshiOk)$('banner').style.display='none';
 }
 async function pollHist(){
-  const j=await kget('/markets?series_ticker=KXBTC15M&status=settled&limit=100');if(!j||!j.markets)return;
+  const j=await kget(`/markets?series_ticker=${SERIES}&status=settled&limit=100`);if(!j||!j.markets)return;
   hist=j.markets.map(norm).filter(m=>m.exp&&m.strike).sort((a,b)=>a.close-b.close);
   let v=null;for(const m of hist){const r=Math.log(m.exp/m.strike);v=v==null?r*r:.94*v+.06*r*r}
   if(v)sig2Hist=v/900;
@@ -231,20 +266,20 @@ function checkBasis(){
   const add=(ts,kind,kalshi)=>{if(seen.has(kind+ts))return;const a=avgRaw(ts/1000-60,ts/1000);if(a&&a.n>=50){basis.push({ts,kind,kalshi,proxy:a.avg});seen.add(kind+ts)}};
   for(const m of hist)add(m.close,'settle',m.exp);
   if(cur&&cur.strike)add(cur.open,'target',cur.strike);
-  basis.sort((a,b)=>a.ts-b.ts);basis=basis.slice(-40);store.set('k15_basis',basis);
+  basis.sort((a,b)=>a.ts-b.ts);basis=basis.slice(-40);store.set(PFX+'basis',basis);
 }
 
 /* ---------- live scorecard ---------- */
-let log=store.get('k15_log',[]); // {ticker, cp, pm, pk, out}
+let log=store.get(PFX+'log',[]); // {ticker, cp, pm, pk, out}
 const CPS=[600,300,60];
 function checkpoint(seconds,pm,pk){
   if(!cur)return;
-  for(const cp of CPS){if(seconds<=cp&&seconds>cp-5&&!log.some(l=>l.ticker===cur.ticker&&l.cp===cp)){log.push({ticker:cur.ticker,cp,pm,pk,out:null});store.set('k15_log',log.slice(-600))}}
+  for(const cp of CPS){if(seconds<=cp&&seconds>cp-5&&!log.some(l=>l.ticker===cur.ticker&&l.cp===cp)){log.push({ticker:cur.ticker,cp,pm,pk,out:null});store.set(PFX+'log',log.slice(-600))}}
 }
 function scoreSettled(){
   const by=new Map(hist.map(m=>[m.ticker,m]));let ch=false;
   for(const l of log){if(l.out==null&&by.has(l.ticker)){const m=by.get(l.ticker);l.out=m.exp>=m.strike?1:0;ch=true}}
-  if(ch)store.set('k15_log',log);renderScore();
+  if(ch)store.set(PFX+'log',log);renderScore();
 }
 function renderScore(){
   $('score').innerHTML=CPS.map(cp=>{
@@ -254,17 +289,17 @@ function renderScore(){
     const bm=L.reduce((a,l)=>a+(l.pm-l.out)**2,0)/n,bk=K.length?K.reduce((a,l)=>a+(l.pk-l.out)**2,0)/K.length:null;
     return`<tr><td>${cp/60} min left</td><td>${n}</td><td>${pct(hm)}</td><td>${pct(hk)}</td><td>${bm.toFixed(3)}</td><td>${bk==null?'–':bk.toFixed(3)}</td></tr>`}).join('');
 }
-$('resetScore').addEventListener('click',()=>{log=[];store.set('k15_log',log);renderScore()});
+$('resetScore').addEventListener('click',()=>{log=[];store.set(PFX+'log',log);renderScore()});
 
 /* ---------- rendering ---------- */
 function renderHist(){
   const last=hist.slice(-48),ups=last.filter(m=>m.exp>=m.strike).length;
-  $('histStats').textContent=last.length?`Last ${last.length} windows: ${ups} Up, ${last.length-ups} Down. Recent volatility: about ${fmt(Math.sqrt(sig2Hist*900)*(last[last.length-1].exp),0)} per 15 minutes (one standard deviation).`:'';
+  $('histStats').textContent=last.length?`Last ${last.length} windows: ${ups} Up, ${last.length-ups} Down. Recent volatility: about ${fmt(Math.sqrt(sig2Hist*900)*(last[last.length-1].exp),DP0)} per 15 minutes (one standard deviation).`:'';
   const s=$('strip');s.textContent='';
   for(const m of last){const i=document.createElement('i');const up=m.exp>=m.strike;i.style.background=up?'var(--up)':'var(--down)';i.title=`${et(m.open)}–${et(m.close)} ET: ${up?'Up':'Down'} (${fmt(m.strike)} → ${fmt(m.exp)})`;s.appendChild(i)}
   $('basis').innerHTML='';
   for(const b of basis.slice(-8).reverse()){const tr=document.createElement('tr');const g=b.kalshi-b.proxy;
-    [`${b.kind==='settle'?'Settle':'Target'} ${et(b.ts)} ET`,fmt(b.kalshi),fmt(b.proxy),(g>=0?'+':'')+g.toFixed(2)].forEach(t=>{const td=document.createElement('td');td.textContent=t;tr.appendChild(td)});$('basis').appendChild(tr)}
+    [`${b.kind==='settle'?'Settle':'Target'} ${et(b.ts)} ET`,fmt(b.kalshi),fmt(b.proxy),(g>=0?'+':'')+g.toFixed(CFG.dp)].forEach(t=>{const td=document.createElement('td');td.textContent=t;tr.appendChild(td)});$('basis').appendChild(tr)}
   if(!basis.length)$('basis').innerHTML='<tr><td colspan="4">No comparisons yet. The first one arrives at the next window boundary.</td></tr>';
 }
 function chips(){
@@ -276,8 +311,8 @@ function chips(){
 function renderVenues(px){
   const now=Date.now(),tb=$('venues');tb.textContent='';
   for(const v of Object.values(venues)){const tr=document.createElement('tr');const mid=v.bid&&v.ask?(v.bid+v.ask)/2:null;const age=v.t?((now-v.t)/1000):null;
-    [v.name,fmt(mid),mid&&px?((mid-px>=0?'+':'')+(mid-px).toFixed(2)):'–',age==null?'–':age.toFixed(1)+'s'].forEach(t=>{const td=document.createElement('td');td.textContent=t;tr.appendChild(td)});tb.appendChild(tr)}
-  const o=offset();$('basisNote').textContent=`Proxy = median mid of live venues ${o?`${o>=0?'+':''}${o.toFixed(2)} correction (median gap vs Kalshi over ${Math.min(8,basis.length)} checks)`:'(no correction yet)'}.`;
+    [v.name,fmt(mid),mid&&px?((mid-px>=0?'+':'')+(mid-px).toFixed(CFG.dp)):'–',age==null?'–':age.toFixed(1)+'s'].forEach(t=>{const td=document.createElement('td');td.textContent=t;tr.appendChild(td)});tb.appendChild(tr)}
+  const o=offset();$('basisNote').textContent=`Proxy = median mid of live venues ${o?`${o>=0?'+':''}${o.toFixed(CFG.dp)} correction (median gap vs Kalshi over ${Math.min(8,basis.length)} checks)`:'(no correction yet)'}.`;
 }
 function setCall(el,p){
   el.classList.remove('up','down','flat');
@@ -288,16 +323,16 @@ function strength(p){const e=Math.abs(p-.5);return e<.05?'coin flip':e<.15?'lean
 
 function selfTargets(){
   const now=Date.now(),o=Math.floor(now/W)*W;
-  for(const t of [o-W,o]){if(!selfT.has(t)&&now>=t){const a=avgRaw(t/1000-60,t/1000);if(a&&a.n>=45){selfT.set(t,a.avg+offset());try{localStorage.setItem('k15_self',JSON.stringify(Object.fromEntries([...selfT].slice(-8))))}catch(e){}}}}
+  for(const t of [o-W,o]){if(!selfT.has(t)&&now>=t){const a=avgRaw(t/1000-60,t/1000);if(a&&a.n>=45){selfT.set(t,a.avg+offset());try{localStorage.setItem(PFX+'self',JSON.stringify(Object.fromEntries([...selfT].slice(-8))))}catch(e){}}}}
 }
 let bfTried=new Set(),candleT=new Set();
 async function backfill(){const o0=Math.floor(Date.now()/W)*W;await backfillAt(o0);await backfillAt(o0-W)}
 async function backfillAt(o){
   if(selfT.has(o)||bfTried.has(o)||Date.now()<o+5000)return;bfTried.add(o);
   const s=(o-60000)/1000,vals=[];
-  try{const r=await fetch(`https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60&start=${new Date(o-60000).toISOString()}&end=${new Date(o).toISOString()}`,{cache:'no-store'});const j=await r.json();const c=Array.isArray(j)&&j.find(x=>x[0]===s);if(c)vals.push((+c[1]+ +c[2]+ +c[3]+ +c[4])/4)}catch(e){}
-  try{const r=await fetch(`https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1&since=${s-120}`,{cache:'no-store'});const j=await r.json();const k=Object.keys(j.result||{}).find(x=>x!=='last');const c=k&&j.result[k].find(x=>+x[0]===s);if(c)vals.push((+c[1]+ +c[2]+ +c[3]+ +c[4])/4)}catch(e){}
-  if(vals.length){if(!selfT.has(o)){selfT.set(o,vals.reduce((a,b)=>a+b,0)/vals.length+offset());candleT.add(o);try{localStorage.setItem('k15_self',JSON.stringify(Object.fromEntries([...selfT].slice(-8))))}catch(e){}}}
+  try{const r=await fetch(`https://api.exchange.coinbase.com/products/${CFG.cb}/candles?granularity=60&start=${new Date(o-60000).toISOString()}&end=${new Date(o).toISOString()}`,{cache:'no-store'});const j=await r.json();const c=Array.isArray(j)&&j.find(x=>x[0]===s);if(c)vals.push((+c[1]+ +c[2]+ +c[3]+ +c[4])/4)}catch(e){}
+  try{const r=await fetch(`https://api.kraken.com/0/public/OHLC?pair=${CFG.krRest}&interval=1&since=${s-120}`,{cache:'no-store'});const j=await r.json();const k=Object.keys(j.result||{}).find(x=>x!=='last');const c=k&&j.result[k].find(x=>+x[0]===s);if(c)vals.push((+c[1]+ +c[2]+ +c[3]+ +c[4])/4)}catch(e){}
+  if(vals.length){if(!selfT.has(o)){selfT.set(o,vals.reduce((a,b)=>a+b,0)/vals.length+offset());candleT.add(o);try{localStorage.setItem(PFX+'self',JSON.stringify(Object.fromEntries([...selfT].slice(-8))))}catch(e){}}}
   else setTimeout(()=>bfTried.delete(o),20000);
 }
 function synth(){const o=Math.floor(Date.now()/W)*W;return{ticker:candleT.has(o)?'target from 1-min candles, approximate':'estimated from exchanges',open:o,close:o+W,strike:selfT.has(o)?selfT.get(o):null,bid:null,ask:null,last:null}}
@@ -326,21 +361,21 @@ function render(){selfTargets();if(kalshiOk===false)backfill();
   const edge=mid!=null?p-mid:null;
   $('callNote').textContent=edge==null?'':`Model minus Kalshi: ${(edge>=0?'+':'')+(edge*100).toFixed(1)} points${Math.abs(edge)<.05?' (in line with the market)':''}`;
   $('proj').textContent=fmt(D.mean);
-  $('range').textContent=`${fmt(D.mean+zq(.1)*D.sd,0)} – ${fmt(D.mean+zq(.9)*D.sd,0)}`;
+  $('range').textContent=`${fmt(D.mean+zq(.1)*D.sd,DP0)} – ${fmt(D.mean+zq(.9)*D.sd,DP0)}`;
   const ab=$('avgBox');
   if(left<=60){ab.style.display='block';$('avgText').textContent=`Settle averaging: ${D.locked} of 60 seconds captured · running proxy average ${fmt(D.obsAvg)}`;$('avgBar').style.width=(D.locked/60*100)+'%'}else ab.style.display='none';
   checkpoint(left,p,mid);
   // next window
   const sig=Math.sqrt(sig2())*S;
   $('nxTicker').textContent=nxt?`${nxt.ticker} · opens ${et(nxt.open)} ET`:`Opens ${et(cur.close)} ET · not listed on Kalshi yet`;
-  $('nxTarget').textContent=`${fmt(D.mean,0)} ± ${fmt(zq(.9)*D.sd,0)}`;
+  $('nxTarget').textContent=`${fmt(D.mean,DP0)} ± ${fmt(zq(.9)*D.sd,DP0)}`;
   const sdN=Math.sqrt(D.sd*D.sd+sig*sig*900);
-  $('nxEnd').textContent=`${fmt(D.mean+zq(.1)*sdN,0)} – ${fmt(D.mean+zq(.9)*sdN,0)}`;
-  const sd15=Math.sqrt(sig2()*900)*S,mv=D.mean-cur.strike,big=left<=180&&Math.abs(mv)>2*sd15;
+  $('nxEnd').textContent=`${fmt(D.mean+zq(.1)*sdN,DP0)} – ${fmt(D.mean+zq(.9)*sdN,DP0)}`;
+  const sd15=Math.sqrt(sig2()*900)*S,mv=D.mean-cur.strike,big=CFG.rev&&left<=180&&Math.abs(mv)>2*sd15;
   $('nxCall').textContent=big?(mv>0?'DOWN 61%':'UP 61%'):'50/50';$('nxCall').className=big?(mv>0?'down':'up'):'';
-  $('nxNote').textContent=big?`This window is moving ${fmt(Math.abs(mv),0)}, more than twice the usual size. In the past month, the window after a move that big went the other way 61% of the time (71 of 116). That may still be luck, and Kalshi traders may already price it in.`:"The next target is this window's settle. Before a window opens, only one pattern beat a coin flip in the past month: a reversal after a move over twice the usual size.";
+  $('nxNote').textContent=big?`This window is moving ${fmt(Math.abs(mv),DP0)}, more than twice the usual size. In the past month, the window after a move that big went the other way 61% of the time (71 of 116). That may still be luck, and Kalshi traders may already price it in.`:"The next target is this window's settle. Before a window opens, "+(CFG.rev?'only one pattern beat a coin flip in the past month: a reversal after a move over twice the usual size.':'nothing in the backtest beat a coin flip.');
   const pm=hist.find(m=>m.close===cur.open),pk=pm?pm.strike:(selfT.has(cur.open-W)?selfT.get(cur.open-W):null),pmv=pk!=null?cur.strike-pk:null;
-  if(pmv!=null&&Math.abs(pmv)>2*sd15)$('callNote').textContent+=($('callNote').textContent?' · ':'')+`The last window moved ${fmt(Math.abs(pmv),0)} ${pmv>0?'up':'down'}, over twice the usual size. After moves like that, the next window went ${pmv>0?'down':'up'} 61% of the time in the past month.`;
+  if(CFG.rev&&pmv!=null&&Math.abs(pmv)>2*sd15)$('callNote').textContent+=($('callNote').textContent?' · ':'')+`The last window moved ${fmt(Math.abs(pmv),DP0)} ${pmv>0?'up':'down'}, over twice the usual size. After moves like that, the next window went ${pmv>0?'down':'up'} 61% of the time in the past month.`;
   $('nxQ').textContent=nxt&&nxt.bid!=null?`${Math.round(nxt.bid*100)}¢ / ${Math.round(nxt.ask*100)}¢`:'–';
   drawChart({D,S});
 }
@@ -358,7 +393,7 @@ function drawChart(st){
   g.fillStyle='rgba(255,180,0,.08)';g.fillRect(X(t1-60),0,X(t1)-X(t1-60),h-20);
   // target
   g.strokeStyle='#ffb400';g.setLineDash([5,5]);g.beginPath();g.moveTo(L,Y(cur.strike));g.lineTo(R,Y(cur.strike));g.stroke();g.setLineDash([]);
-  g.fillStyle='#ffb400';g.fillText('target '+fmt(cur.strike,0),R+4,Y(cur.strike)+4);
+  g.fillStyle='#ffb400';g.fillText('target '+fmt(cur.strike,DP0),R+4,Y(cur.strike)+4);
   // price
   if(pts.length>1){g.strokeStyle='#e8edf3';g.lineWidth=1.6;g.beginPath();pts.forEach((p,i)=>i?g.lineTo(X(p.t),Y(p.p)):g.moveTo(X(p.t),Y(p.p)));g.stroke();
     const l=pts[pts.length-1];g.fillStyle=l.p>=cur.strike?'#00b46e':'#ff4d4d';g.beginPath();g.arc(X(l.t),Y(l.p),4,0,7);g.fill()}
@@ -366,7 +401,7 @@ function drawChart(st){
   const xe=R-4,lo50=D.mean+zq(.25)*D.sd,hi50=D.mean+zq(.75)*D.sd;
   g.fillStyle='rgba(59,130,255,.25)';g.fillRect(xe-8,Y(hi80),16,Y(lo80)-Y(hi80));
   g.fillStyle='rgba(59,130,255,.55)';g.fillRect(xe-8,Y(hi50),16,Y(lo50)-Y(hi50));
-  g.fillStyle='#3b82ff';g.fillRect(xe-10,Y(D.mean)-1,20,2);g.fillText('settle '+fmt(D.mean,0),R+4,Y(D.mean)+16);
+  g.fillStyle='#3b82ff';g.fillRect(xe-10,Y(D.mean)-1,20,2);g.fillText('settle '+fmt(D.mean,DP0),R+4,Y(D.mean)+16);
   g.fillStyle='#8b95a3';g.fillText(et(cur.open),L,h-4);g.fillText(et(cur.close),R-30,h-4);
 }
 
