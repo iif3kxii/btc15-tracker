@@ -73,9 +73,14 @@ button{font:inherit;background:#0f141b;color:var(--ink);border:1px solid var(--l
 #mon .tab-btn{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:9px 16px;cursor:pointer;font-size:13px;font-weight:700;min-height:40px}
 #mon .tab-btn.active{border-color:#1f6feb;background:#132038}
 #mon .tabpane{display:none}#mon .tabpane.active{display:block}
+.views{display:flex;gap:6px;max-width:560px;margin:0 auto;padding:10px 12px 0}
+@media (min-width:1180px){.views{max-width:1198px}}
+.views a{flex:1;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;padding:8px 10px;border-radius:12px;border:1px solid var(--line);color:var(--mute);text-decoration:none;background:var(--panel);min-height:42px}
+.views a.on{color:#0e1116;background:var(--acc);border-color:var(--acc)}
 </style>
 </head>
 <body>
+<nav class="views" aria-label="Market type"><a href="?v=k15" data-v="k15" class="on">15 min Kalshi</a><a href="?v=pm5" data-v="pm5">5 min Polymarket</a></nav>
 <div class="duo">
 <main>
   <div class="row" style="justify-content:space-between">
@@ -219,6 +224,80 @@ button{font:inherit;background:#0f141b;color:var(--ink);border:1px solid var(--l
 
 </section>
 </div>
+<section id="pm5" style="display:none">
+<main>
+  <div class="row" style="justify-content:space-between">
+    <div><h1>BTC 5-min tracker</h1><div class="sub">Polymarket Bitcoin Up or Down 5m · read-only</div></div>
+    <div class="row" id="p5chips"></div>
+  </div>
+  <div class="banner" id="p5banner"></div>
+
+  <section class="card">
+    <div class="row" style="justify-content:space-between"><h2 id="p5curTitle">Current window</h2><span class="sub" id="p5slug"></span></div>
+    <div class="hero">
+      <div class="big flat" id="p5call">…</div>
+      <div><div class="prob" id="p5prob">Waiting for data</div><div class="sub" id="p5note"></div></div>
+    </div>
+    <div class="kv">
+      <div><span>Time left</span><b id="p5left" class="clock" style="font-size:22px">–</b></div>
+      <div><span>Price to beat</span><b id="p5target">–</b></div>
+      <div><span>Live price</span><b id="p5live">–</b></div>
+      <div><span>vs target</span><b id="p5diff">–</b></div>
+      <div><span>Likely settle</span><b id="p5proj">–</b></div>
+      <div><span>80% range</span><b id="p5range" style="font-size:14px">–</b></div>
+      <div><span>Polymarket Up bid/ask</span><b id="p5q">–</b></div>
+      <div><span>Polymarket says Up</span><b id="p5imp">–</b></div>
+    </div>
+    <div class="sub" id="p5tsrc" style="margin-top:8px"></div>
+    <div id="p5avgBox" style="margin-top:10px;display:none"><div class="sub" id="p5avgText"></div><div class="bar"><i id="p5avgBar" style="width:0%"></i></div></div>
+    <canvas id="p5chart"></canvas>
+  </section>
+
+  <section class="card">
+    <h2>1 minute ahead</h2>
+    <div class="kv">
+      <div><span>Price in 1 min</span><b id="p5m1">–</b></div>
+      <div><span>80% range</span><b id="p5m1r" style="font-size:14px">–</b></div>
+      <div><span>Chance the call flips</span><b id="p5m1c">–</b></div>
+      <div><span>Up or down from now</span><b id="p5m1d">50/50</b></div>
+    </div>
+    <div class="note">The range is where the price is likely to be a minute from now. "Chance the call flips" is the chance it crosses to the other side of the price to beat in that minute. Which way it moves next is a coin flip: no pattern beat that in the 15-minute tests.</div>
+  </section>
+
+  <section class="card">
+    <h2>Next window</h2>
+    <div class="sub" id="p5nxTitle">–</div>
+    <div class="kv">
+      <div><span>Likely price to beat</span><b id="p5nxTarget" style="font-size:14px">–</b></div>
+      <div><span>Likely end (80%)</span><b id="p5nxEnd" style="font-size:14px">–</b></div>
+      <div><span>Call</span><b id="p5nxCall">50/50</b></div>
+      <div><span>Polymarket Up bid/ask</span><b id="p5nxQ">–</b></div>
+    </div>
+    <div class="note">The next price to beat is the same 60-second average at this window's close. Before a window opens, nothing in the 15-minute tests beat a coin flip, so the next call stays 50/50.</div>
+  </section>
+
+  <section class="card">
+    <h2>Recent results</h2>
+    <div class="sub" id="p5histStats"></div>
+    <div class="strip" id="p5strip"></div>
+  </section>
+
+  <details class="card"><summary>Live scorecard</summary>
+    <table><thead><tr><th>Checkpoint</th><th>N</th><th>Model</th><th>Polymarket</th><th>Brier M</th><th>Brier P</th></tr></thead><tbody id="p5score"></tbody></table>
+    <div class="note">Logged on this phone at 2 minutes, 1 minute and 30 seconds left, scored at the close. 0.25 Brier is a coin flip; lower is better.</div>
+    <div style="margin-top:8px"><button id="p5reset" type="button">Reset scorecard</button></div>
+  </details>
+
+  <details class="card"><summary>How it works</summary>
+    <p><b>Rules</b>: each 5-minute window settles Up if Chainlink's BTC/USD 60-second time-weighted average at the close is at or above the same average at the open (the price to beat), and Down otherwise. Polymarket has used 60-second averages for both ends of its 5-minute markets since Aug 14, 2026.</p>
+    <p><b>Live price</b>: Chainlink's BTC/USD price from Polymarket's own public live-price feed, the one its site shows. If that feed drops, the page uses Coinbase, shifted by the gap it measured between the two.</p>
+    <p><b>Price to beat</b>: this page's own 60-second average of that Chainlink price before the window opened. If the page wasn't open then, it is estimated from a 1-minute candle and marked ≈. Polymarket's own number can differ by a few dollars, because its average comes from Chainlink's TWAP stream, which this page can't read.</p>
+    <p><b>Model</b>: the same one as the 15-minute tracker: a drift-free random walk with fat tails, using recent volatility and the part of the final-minute average already locked in.</p>
+    <p><b>Backtest</b>: not run for 5-minute windows. On 15-minute Kalshi windows, nothing at the open beat a coin flip. No model reliably predicts 5-minute moves.</p>
+  </details>
+</main>
+</section>
+
 <script>
 {
 
@@ -918,6 +997,210 @@ document.querySelectorAll('#mon .tab-btn').forEach(b=>b.addEventListener('click'
 }));
 try{const t=localStorage.getItem('mon_tab');const b=t&&document.querySelector('#mon .tab-btn[data-tab="'+t+'"]');if(b)b.click()}catch(e){}
 })();
+</script>
+<script>
+/* ---------- 5 min Polymarket tab (BTC Up or Down 5m) ---------- */
+(function(){
+const W5=300000,$=id=>document.getElementById(id);
+const fm=(x,d=2)=>x==null||!isFinite(x)?'–':'$'+x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const pct=x=>x==null||!isFinite(x)?'–':(x*100).toFixed(1)+'%';
+const et=ms=>new Date(ms).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'});
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+function F4(t){const u=1+t*t/4;return .5+.375*(t/Math.sqrt(u))*(1-t*t/(12*u))}
+function Q4(p){let lo=-60,hi=60;for(let i=0;i<80;i++){const m=(lo+hi)/2;F4(m)<p?lo=m:hi=m}return(lo+hi)/2}
+const SCALE=1.05,zq=p=>Q4(p)/Math.SQRT2*SCALE;
+const cdfUp=(K,mean,sd)=>{if(!(sd>0))return mean>=K?1:0;return 1-F4(Math.SQRT2*(K-mean)/(SCALE*sd))};
+const slugOf=o=>'btc-updown-5m-'+Math.floor(o/1000);
+
+/* Chainlink BTC/USD from Polymarket's public live-price feed */
+let cl=[],lastCL=0,clWs=null;
+function connectCL(){
+ let w;try{w=new WebSocket('wss://ws-live-data.polymarket.com')}catch(e){return setTimeout(connectCL,4000)}
+ clWs=w;let hb;
+ w.onopen=()=>{w.send(JSON.stringify({action:'subscribe',subscriptions:[{topic:'crypto_prices_chainlink',type:'*',filters:JSON.stringify({symbol:'btc/usd'})}]}));
+  hb=setInterval(()=>{try{w.send('PING')}catch(e){}},5000)};
+ w.onmessage=e=>{let j;try{j=JSON.parse(e.data)}catch(_){return}
+  if(j.topic!=='crypto_prices_chainlink'||!j.payload)return;
+  const pl=j.payload,arr=Array.isArray(pl.data)?pl.data:[pl];let newest=0;
+  for(const d of arr){const v=+(d.value!==undefined?d.value:d.price),t=+(d.timestamp||j.timestamp);
+   if(v>0&&t>0&&(!d.symbol||d.symbol==='btc/usd')){cl.push([t,v]);if(t>newest)newest=t}}
+  cl.sort((a,b)=>a[0]-b[0]);const cut=Date.now()-2400000;if(cl.length&&cl[0][0]<cut)cl=cl.filter(q=>q[0]>=cut);
+  if(newest>Date.now()-15000)lastCL=Date.now()};
+ w.onclose=()=>{clearInterval(hb);setTimeout(connectCL,3000)};w.onerror=()=>{try{w.close()}catch(e){}};
+}
+/* Coinbase fallback */
+let cbPx=null,cbT=0,gapV=null;
+function connectCB(){
+ let w;try{w=new WebSocket('wss://ws-feed.exchange.coinbase.com')}catch(e){return setTimeout(connectCB,4000)}
+ w.onopen=()=>w.send(JSON.stringify({type:'subscribe',product_ids:['BTC-USD'],channels:['ticker']}));
+ w.onmessage=e=>{let j;try{j=JSON.parse(e.data)}catch(_){return}if(j.type==='ticker'&&j.best_bid&&j.best_ask){cbPx=(+j.best_bid+ +j.best_ask)/2;cbT=Date.now()}};
+ w.onclose=()=>setTimeout(connectCB,3000);w.onerror=()=>{try{w.close()}catch(e){}};
+}
+const clLive=()=>Date.now()-lastCL<10000&&cl.length>0,cbLive=()=>Date.now()-cbT<10000&&cbPx>0;
+function ref(){if(clLive())return{p:cl[cl.length-1][1],src:'cl'};if(cbLive())return{p:cbPx+(gapV||0),src:'cb'};return null}
+const samples=[];let lastSec=0; // {t:sec,p,src}
+function tick(){
+ const sec=Math.floor(Date.now()/1000);if(sec===lastSec)return;lastSec=sec;
+ if(clLive()&&cbLive()){const g=cl[cl.length-1][1]-cbPx;gapV=gapV==null?g:.95*gapV+.05*g}
+ const r=ref();if(r){samples.push({t:sec,p:r.p,src:r.src});if(samples.length>2400)samples.shift()}
+}
+/* time-weighted average of Chainlink ticks over [a,b) ms; null if not covered */
+function twapCL(a,b){
+ let i0=-1;for(let i=0;i<cl.length;i++){if(cl[i][0]<=a)i0=i;else break}
+ if(i0<0){if(!cl.length||cl[0][0]>a+10000)return null}
+ const pts=[];if(i0>=0)pts.push([a,cl[i0][1]]);
+ for(let i=i0+1;i<cl.length;i++){if(cl[i][0]>=b)break;pts.push(cl[i])}
+ if(!pts.length)return null;const last=cl.filter(q=>q[0]<b).pop();if(!last||b-last[0]>15000&&Date.now()<b+15000)return null;
+ pts.push([b,pts[pts.length-1][1]]);let acc=0,tot=0;for(let i=0;i+1<pts.length;i++){const dt=pts[i+1][0]-pts[i][0];acc+=pts[i][1]*dt;tot+=dt}
+ return tot>0?acc/tot:null}
+function avgS(a,b){const s=samples.filter(x=>x.t>=a/1000&&x.t<b/1000);return s.length>=45?s.reduce((x,y)=>x+y.p,0)/s.length:null}
+
+/* price to beat per window: {v,src} src = cl | own | candle */
+let tg=new Map(Object.entries(store.get('p5_tgt',{})).map(([k,v])=>[+k,v]));
+function saveT(){store.set('p5_tgt',Object.fromEntries([...tg].sort((a,b)=>a[0]-b[0]).slice(-30)))}
+function target(o){
+ const have=tg.get(o);if(have&&have.src==='cl')return have;
+ if(Date.now()<o)return null;
+ const c=twapCL(o-60000,o);if(c!=null){tg.set(o,{v:c,src:'cl'});saveT();return tg.get(o)}
+ if(have)return have;
+ const s=avgS(o-60000,o);if(s!=null){tg.set(o,{v:s,src:'own'});saveT();return tg.get(o)}
+ candleTarget(o);return tg.get(o)||null}
+const cTried=new Set();
+async function candleTarget(o){
+ if(cTried.has(o))return;cTried.add(o);const s=(o-60000)/1000;
+ try{const r=await fetch(`https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60&start=${new Date(o-60000).toISOString()}&end=${new Date(o).toISOString()}`,{cache:'no-store'});
+  const j=await r.json();const c=Array.isArray(j)&&j.find(x=>x[0]===s);
+  if(c&&!tg.has(o)){tg.set(o,{v:(+c[1]+ +c[2]+ +c[3]+ +c[4])/4+(gapV||0),src:'candle'});saveT()}}
+ catch(e){setTimeout(()=>cTried.delete(o),20000)}
+}
+/* volatility, per-second variance in price terms (log) */
+let candleVar=null;
+async function loadVol(){try{const r=await fetch('https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60',{cache:'no-store'});const j=await r.json();
+ if(Array.isArray(j)&&j.length>40){const c=j.slice(0,120).map(x=>+x[4]).reverse();let s=0,n=0;for(let i=1;i<c.length;i++){const q=Math.log(c[i]/c[i-1]);s+=q*q;n++}candleVar=s/n/60}}catch(e){}}
+function sig2(){
+ const now=lastSec,s=samples.filter(x=>x.t>now-1800);let live=null;
+ if(s.length>=300){let sum=0,n=0;for(let i=10;i<s.length;i+=10){const dt=s[i].t-s[i-10].t;if(dt>0&&dt<30){const r=Math.log(s[i].p/s[i-10].p);sum+=r*r/dt;n++}}if(n>20)live=sum/n}
+ if(live&&candleVar)return .5*live+.5*candleVar;return live||candleVar||Math.pow(.003,2)/900}
+function settleDist(close,S){
+ const v=sig2()*S*S,tau=(close-Date.now())/1000,L=60;
+ if(tau>L)return{mean:S,sd:Math.sqrt(v*(tau-L+L/3)),locked:0,obsAvg:S};
+ const obs=samples.filter(x=>x.t>=close/1000-L&&x.t<close/1000);
+ const m=Math.max(0,Math.ceil(tau)),nObs=Math.max(0,L-m);
+ let obsAvg=obs.length?obs.reduce((a,b)=>a+b.p,0)/obs.length:S;
+ if(nObs>0){const c=twapCL(close-L*1000,Math.min(Date.now(),close));if(c!=null)obsAvg=c}
+ const mean=(obsAvg*nObs+S*m)/L;
+ const sd=Math.sqrt(v*m*(m+1)*(2*m+1)/6)/L;
+ return{mean,sd,locked:nObs,obsAvg}}
+
+/* Polymarket market data (Gamma API); may be blocked in some browsers */
+let pmOk=null;const mk=new Map(); // open -> {bid,ask,up,closed,res}
+async function gm(o){
+ try{const r=await fetch('https://gamma-api.polymarket.com/events?slug='+slugOf(o),{cache:'no-store'});if(!r.ok)throw Error(r.status);const j=await r.json();pmOk=true;
+  const ev=Array.isArray(j)?j[0]:null,m=ev&&ev.markets&&ev.markets[0];if(!m){mk.set(o,{missing:true});return}
+  const P=x=>{try{return typeof x==='string'?JSON.parse(x):x}catch(e){return null}};
+  const outs=P(m.outcomes)||[],prices=(P(m.outcomePrices)||[]).map(Number),ui=Math.max(0,outs.findIndex(x=>/^up$/i.test(x)));
+  const first=ui===0,bid=m.bestBid!=null?+m.bestBid:null,ask=m.bestAsk!=null?+m.bestAsk:null;
+  const up=prices[ui];let res=null;
+  if(m.closed&&prices.length===2&&(prices[ui]>=.99||prices[ui]<=.01))res=prices[ui]>=.99?1:0;
+  mk.set(o,{bid:first?bid:(ask!=null?1-ask:null),ask:first?ask:(bid!=null?1-bid:null),up:isFinite(up)?up:null,closed:!!m.closed,res})}
+ catch(e){if(pmOk!==true)pmOk=false}}
+let histFilled=false;
+async function pollPM(){const o=Math.floor(Date.now()/W5)*W5;await gm(o);if(Date.now()-o>W5-90000)gm(o+W5)}
+async function fillHist(){if(histFilled||pmOk===false)return;histFilled=true;const o=Math.floor(Date.now()/W5)*W5;for(let i=1;i<=24;i++){if(pmOk===false)break;await gm(o-i*W5)}}
+async function pollRes(){const o=Math.floor(Date.now()/W5)*W5;for(let i=1;i<=4;i++){const x=mk.get(o-i*W5);if(!x||x.res==null)await gm(o-i*W5)}}
+
+/* own results: computed from Chainlink averages */
+let own=store.get('p5_own',{});
+function ownResults(){const o=Math.floor(Date.now()/W5)*W5;
+ for(let i=1;i<=3;i++){const a=o-i*W5;if(own[a]!=null)continue;const t=tg.get(a),e=twapCL(a+W5-60000,a+W5);
+  if(t&&t.src==='cl'&&e!=null&&Date.now()>a+W5+5000){own[a]={t:t.v,e,up:e>=t.v?1:0};const k=Object.keys(own).sort().slice(-60);own=Object.fromEntries(k.map(x=>[x,own[x]]));store.set('p5_own',own)}}}
+const result=o=>{const m=mk.get(o);if(m&&m.res!=null)return{up:m.res,src:'pm'};if(own[o])return{up:own[o].up,src:'own'};return null};
+
+/* scorecard */
+let log=store.get('p5_log',[]);const CPS=[120,60,30];
+function checkpoint(o,left,pm,pk){for(const cp of CPS){if(left<=cp&&left>cp-3&&!log.some(l=>l.o===o&&l.cp===cp)){log.push({o,cp,pm,pk,out:null});store.set('p5_log',log.slice(-900))}}}
+function scoreLog(){let ch=false;for(const l of log){if(l.out==null){const r=result(l.o);if(r){l.out=r.up;ch=true}}}if(ch){store.set('p5_log',log);renderScore()}}
+function renderScore(){const tb=$('p5score');tb.textContent='';
+ for(const cp of CPS){const L=log.filter(l=>l.cp===cp&&l.out!=null),n=L.length,tr=document.createElement('tr');
+  let cells=[cp>=60?cp/60+' min left':cp+' s left',n,'–','–','–','–'];
+  if(n){const hm=L.filter(l=>(l.pm>=.5)===(l.out===1)).length/n,K=L.filter(l=>l.pk!=null),hk=K.length?K.filter(l=>(l.pk>=.5)===(l.out===1)).length/K.length:null;
+   const bm=L.reduce((a,l)=>a+(l.pm-l.out)**2,0)/n,bk=K.length?K.reduce((a,l)=>a+(l.pk-l.out)**2,0)/K.length:null;
+   cells=[cells[0],n,pct(hm),hk==null?'–':pct(hk),bm.toFixed(3),bk==null?'–':bk.toFixed(3)]}
+  for(const c of cells){const td=document.createElement('td');td.textContent=c;tr.appendChild(td)}tb.appendChild(tr)}}
+$('p5reset').addEventListener('click',()=>{log=[];store.set('p5_log',log);renderScore()});
+
+function renderHist(){const o=Math.floor(Date.now()/W5)*W5,s=$('p5strip');s.textContent='';let n=0,u=0,pmN=0;
+ for(let i=24;i>=1;i--){const a=o-i*W5,r=result(a);if(!r)continue;n++;u+=r.up;if(r.src==='pm')pmN++;
+  const el=document.createElement('i');el.style.background=r.up?'var(--up)':'var(--down)';el.title=`${et(a)}–${et(a+W5)} ET: ${r.up?'Up':'Down'}${r.src==='own'?' (this page\'s own Chainlink average)':''}`;s.appendChild(el)}
+ $('p5histStats').textContent=n?`Last ${n} windows: Up ${u}, Down ${n-u}`+(pmN<n?(pmN?' · some from this page\'s own Chainlink averages':' · from this page\'s own Chainlink averages (Polymarket results not readable here)'):''):(pmOk===false?'Polymarket results can\'t be read from this browser; this page will fill them in from its own Chainlink averages while it stays open.':'Loading…')}
+function chips(){const c=$('p5chips');c.textContent='';const add=(t,ok)=>{const s=document.createElement('span');s.className='chip '+(ok?'ok':'bad');s.textContent=t;c.appendChild(s)};
+ add('Chainlink',clLive());add('Coinbase',cbLive());add('Polymarket',pmOk===true)}
+const strength=p=>{const e=Math.abs(p-.5);return e<.05?'coin flip':e<.15?'lean':e<.3?'likely':'strong'};
+function setCall(el,p){if(p==null){el.textContent='…';el.className='big flat';return}el.textContent=p>=.5?'UP':'DOWN';el.className='big '+(p>=.5?'up':'down')}
+const srcTxt={cl:'from Chainlink\'s 60-second average before the open, as this page saw it',own:'from this page\'s own 60-second average (Chainlink feed was down, Coinbase used)',candle:'≈ estimated from a 1-minute candle, since the page wasn\'t open before this window started'};
+
+function render(){
+ tick();chips();ownResults();
+ const now=Date.now(),o=Math.floor(now/W5)*W5,close=o+W5,left=Math.max(0,(close-now)/1000),r=ref(),S=r?r.p:null;
+ $('p5curTitle').textContent=`${et(o)}–${et(close)} ET`;$('p5slug').textContent=slugOf(o);
+ $('p5left').textContent=`${Math.floor(left/60)}:${String(Math.floor(left%60)).padStart(2,'0')}`;
+ $('p5live').textContent=fm(S)+(r&&r.src==='cb'?' *':'');
+ const b=$('p5banner'),msgs=[];
+ if(!clLive())msgs.push(cbLive()?'Chainlink\'s feed isn\'t coming through, so the live price is Coinbase shifted to line up with Chainlink (marked *).':'Waiting for a live price.');
+ if(pmOk===false)msgs.push('Polymarket\'s market data can\'t be read from this browser, so Polymarket prices show blank and results come from this page\'s own averages.');
+ b.style.display=msgs.length?'block':'none';b.textContent=msgs.join(' ');
+ const m=mk.get(o),mid=m&&m.bid!=null&&m.ask!=null&&m.ask>0?(m.bid+m.ask)/2:(m?m.up:null);
+ $('p5q').textContent=m&&m.bid!=null&&m.ask!=null?`${Math.round(m.bid*100)}¢ / ${Math.round(m.ask*100)}¢`:'–';
+ $('p5imp').textContent=mid!=null?pct(mid):'–';
+ const T=target(o);
+ $('p5target').textContent=T?fm(T.v)+(T.src==='candle'?' ≈':''):'–';
+ $('p5tsrc').textContent=T?'Price to beat '+srcTxt[T.src]+'.':'Price to beat: waiting for data.';
+ const nm=mk.get(o+W5);$('p5nxQ').textContent=nm&&nm.bid!=null&&nm.ask!=null?`${Math.round(nm.bid*100)}¢ / ${Math.round(nm.ask*100)}¢`:'–';
+ $('p5nxTitle').textContent=`${et(close)}–${et(close+W5)} ET · ${slugOf(close)}`;
+ if(S==null||!T){$('p5prob').textContent=S==null?'Waiting for a live price':'Waiting for the price to beat';setCall($('p5call'),null);draw(null);renderHist();return}
+ const d=S-T.v;$('p5diff').textContent=(d>=0?'+':'−')+fm(Math.abs(d));$('p5diff').className=d>=0?'up':'down';
+ const D=settleDist(close,S),p=cdfUp(T.v,D.mean,D.sd);
+ setCall($('p5call'),p);$('p5prob').textContent=`${pct(p)} chance of Up · ${strength(p)}`;
+ const edge=mid!=null?p-mid:null;
+ $('p5note').textContent=edge==null?'':`Model minus Polymarket: ${(edge>=0?'+':'')+(edge*100).toFixed(1)} points${Math.abs(edge)<.05?' (in line with the market)':''}`;
+ $('p5proj').textContent=fm(D.mean);$('p5range').textContent=`${fm(D.mean+zq(.1)*D.sd,0)} – ${fm(D.mean+zq(.9)*D.sd,0)}`;
+ const ab=$('p5avgBox');if(left<=60){ab.style.display='block';$('p5avgText').textContent=`Settle averaging: ${D.locked} of 60 seconds captured · running average ${fm(D.obsAvg)}`;$('p5avgBar').style.width=(D.locked/60*100)+'%'}else ab.style.display='none';
+ checkpoint(o,left,p,mid);
+ // 1 minute ahead
+ const s1=Math.sqrt(sig2()*60)*S;
+ $('p5m1').textContent=fm(S,0);$('p5m1r').textContent=`${fm(S+zq(.1)*s1,0)} – ${fm(S+zq(.9)*s1,0)}`;
+ if(left>75){const fl=d>=0?F4(Math.SQRT2*(-d)/(SCALE*s1)):1-F4(Math.SQRT2*(-d)/(SCALE*s1));$('p5m1c').textContent=pct(fl)}else $('p5m1c').textContent=left>0?'settling':'–';
+ // next window
+ const sig=Math.sqrt(sig2())*S,sdN=Math.sqrt(D.sd*D.sd+sig*sig*300);
+ $('p5nxTarget').textContent=`${fm(D.mean,0)} ± ${fm(zq(.9)*D.sd,0)}`;$('p5nxEnd').textContent=`${fm(D.mean+zq(.1)*sdN,0)} – ${fm(D.mean+zq(.9)*sdN,0)}`;
+ draw({o,close,T:T.v,D});renderHist();
+}
+function draw(st){
+ const cv=$('p5chart'),w=cv.clientWidth,h=cv.clientHeight,dpr=window.devicePixelRatio||1;if(!w)return;
+ cv.width=w*dpr;cv.height=h*dpr;const g=cv.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,w,h);if(!st)return;
+ const t0=st.o-60000,t1=st.close;let pts=clLive()?cl.filter(q=>q[0]>=t0&&q[0]<=t1).map(q=>({t:q[0],p:q[1]})):samples.filter(s=>s.t*1000>=t0).map(s=>({t:s.t*1000,p:s.p}));
+ const {D}=st,lo=D.mean+zq(.1)*D.sd,hi=D.mean+zq(.9)*D.sd;let ys=pts.map(p=>p.p).concat([st.T,lo,hi]);let mn=Math.min(...ys),mx=Math.max(...ys);const pad=(mx-mn)*.12||20;mn-=pad;mx+=pad;
+ const L=4,R=w-66,X=t=>L+(t-t0)/(t1-t0)*(R-L),Y=p=>h-20-(p-mn)/(mx-mn)*(h-30);
+ g.font='11px Figtree,system-ui';g.strokeStyle='#2a313c';g.lineWidth=1;
+ for(let i=0;i<=3;i++){const v=mn+(mx-mn)*i/3;g.beginPath();g.moveTo(L,Y(v));g.lineTo(R,Y(v));g.stroke();g.fillStyle='#8b95a3';g.fillText(fm(v,0),R+4,Y(v)+4)}
+ g.fillStyle='rgba(255,180,0,.08)';g.fillRect(X(st.close-60000),0,R-X(st.close-60000),h-20);g.fillRect(X(st.o-60000),0,X(st.o)-X(st.o-60000),h-20);
+ g.setLineDash([5,4]);g.strokeStyle='#ffb400';g.beginPath();g.moveTo(L,Y(st.T));g.lineTo(R,Y(st.T));g.stroke();g.setLineDash([]);
+ if(pts.length>1){g.strokeStyle='#e8edf3';g.lineWidth=1.6;g.beginPath();pts.forEach((q,i)=>i?g.lineTo(X(q.t),Y(q.p)):g.moveTo(X(q.t),Y(q.p)));g.stroke();
+  const l=pts[pts.length-1];g.fillStyle=l.p>=st.T?'#00b46e':'#ff4d4d';g.beginPath();g.arc(X(l.t),Y(l.p),4,0,7);g.fill()}
+ const xe=R-4;g.strokeStyle='rgba(232,237,243,.5)';g.lineWidth=6;g.beginPath();g.moveTo(xe,Y(lo));g.lineTo(xe,Y(hi));g.stroke();
+ g.fillStyle='#8b95a3';g.fillText(et(st.o),X(st.o)-10,h-4);g.fillText(et(st.close),R-30,h-4);
+}
+connectCL();connectCB();loadVol();renderScore();
+setInterval(render,250);setInterval(()=>{pollPM();scoreLog()},4000);setInterval(pollRes,20000);setInterval(loadVol,300000);
+pollPM().then(fillHist);addEventListener('resize',render);
+})();
+
+/* ---------- top tabs: 15 min Kalshi / 5 min Polymarket ---------- */
+(function(){const v=document.querySelectorAll('.views a'),duo=document.querySelector('.duo'),pm=document.getElementById('pm5');
+ function show(k){duo.style.display=k==='pm5'?'none':'';pm.style.display=k==='pm5'?'block':'none';v.forEach(a=>a.classList.toggle('on',a.dataset.v===k));try{localStorage.setItem('k15_view',k)}catch(e){}dispatchEvent(new Event('resize'))}
+ v.forEach(a=>a.addEventListener('click',e=>{e.preventDefault();show(a.dataset.v)}));
+ const q=new URLSearchParams(location.search);let k=q.get('v')||(q.get('c')?'k15':null);if(!k)try{k=localStorage.getItem('k15_view')}catch(e){}
+ show(k==='pm5'?'pm5':'k15')})();
 </script>
 </body>
 </html>
