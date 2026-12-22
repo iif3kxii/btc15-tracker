@@ -271,10 +271,10 @@ button{font:inherit;background:#0f141b;color:var(--ink);border:1px solid var(--l
     <div class="kv">
       <div><span>Likely price to beat</span><b id="p5nxTarget" style="font-size:14px">–</b></div>
       <div><span>Likely end (80%)</span><b id="p5nxEnd" style="font-size:14px">–</b></div>
-      <div><span>Call</span><b id="p5nxCall">50/50</b></div>
+      <div><span>Call</span><b id="p5nxCall">No call</b></div>
       <div><span>Polymarket Up bid/ask</span><b id="p5nxQ">–</b></div>
     </div>
-    <div class="note">The next price to beat is the same 60-second average at this window's close. Before a window opens, nothing in the 15-minute tests beat a coin flip, so the next call stays 50/50.</div>
+    <div class="note" id="p5nxNote">No call yet.</div>
   </section>
 
   <section class="card">
@@ -292,9 +292,9 @@ button{font:inherit;background:#0f141b;color:var(--ink);border:1px solid var(--l
   <details class="card"><summary>How it works</summary>
     <p><b>Rules</b>: each 5-minute window settles Up if Chainlink's BTC/USD 60-second time-weighted average at the close is at or above the same average at the open (the price to beat), and Down otherwise. Polymarket has used 60-second averages for both ends of its 5-minute markets since Aug 14, 2026.</p>
     <p><b>Live price</b>: Chainlink's BTC/USD price from Polymarket's own public live-price feed, the one its site shows. If that feed drops, the page uses Coinbase, shifted by the gap it measured between the two.</p>
-    <p><b>Price to beat</b>: this page's own 60-second average of that Chainlink price before the window opened. If the page wasn't open then, it is estimated from a 1-minute candle and marked ≈. Polymarket's own number can differ by a few dollars, because its average comes from Chainlink's TWAP stream, which this page can't read.</p>
+    <p><b>Price to beat</b>: Polymarket's own number (marked ✓), read from the open and close price lookup on its site, through a public relay if Safari can't read it directly. When that can't be read, the page uses its own 60-second average of the Chainlink price before the window opened, or a 1-minute candle if the page wasn't open then, marked ≈. The page measures how far its estimates were from Polymarket's numbers and shows the typical gap.</p>
     <p><b>Model</b>: the same one as the 15-minute tracker: a drift-free random walk with fat tails, using recent volatility and the part of the final-minute average already locked in.</p>
-    <p><b>Backtest</b>: not run for 5-minute windows. On 15-minute Kalshi windows, nothing at the open beat a coin flip. No model reliably predicts 5-minute moves.</p>
+    <p><b>Backtest</b>: 1,389 BTC 5-minute windows from Dec 17 to 21, 2026, using Coinbase 5-minute closes in place of Chainlink's averages. Up won 49.6%. Following or fading the last window, streaks and the last 15 to 60 minutes' trend all stayed within a few points of a coin flip, and the small edges didn't hold from the first half of the data to the second. One pattern held in both halves: after a window moved more than 1.5 times its usual size, the next one went the other way 59% of the time (82 of 139; 62% and 56% in the two halves). That is the only next-window call the page makes, and it may still be luck. No model reliably predicts 5-minute moves.</p>
   </details>
 </main>
 <section id="mon5">
@@ -447,19 +447,27 @@ function settleDist(closeMs,S){
 
 /* ---------- Kalshi ---------- */
 let cur=null,nxt=null;
+const RELAYS=[u=>'https://corsproxy.io/?url='+encodeURIComponent(u),u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u),u=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u)];
+let kVia='',kRelay=0,kDirectAt=0,kDirectBad=false;
 async function kget(path){
-  try{const r=await fetch(base+path,{cache:'no-store'});if(!r.ok)throw new Error(r.status);kalshiOk=true;return await r.json()}
-  catch(e){
-    kalshiOk=false;
+  if(!kDirectBad||onLocal||Date.now()-kDirectAt>300000){kDirectAt=Date.now();
+    try{const r=await fetch(base+path,{cache:'no-store'});if(!r.ok)throw new Error(r.status);const j=await r.json();kalshiOk=true;kVia='direct';kDirectBad=false;return j}catch(e){kDirectBad=true}}
+  if(!onLocal){const u=DIRECT+path+(path.includes('?')?'&':'?')+'_='+Math.floor(Date.now()/2000);
+    for(let k=0;k<RELAYS.length;k++){const i=(kRelay+k)%RELAYS.length;
+      try{const r=await fetch(RELAYS[i](u),{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();if(!j||!Array.isArray(j.markets))throw 0;kRelay=i;kalshiOk=true;kVia='relay';$('banner').style.display='none';return j}catch(e){}}}
+  {
+    kalshiOk=false;kVia='';
     const b=$('banner');b.style.display='block';
-    b.textContent='Kalshi\'s data can\'t be read from this page right now, so the target is worked out from the exchange prices (it can differ slightly from Kalshi\'s) and Kalshi\'s own prices aren\'t shown. The current window\'s target comes from 1-minute exchange candles (marked ≈); keep the page open across a window\'s start for a closer one.';
+    b.textContent='Kalshi\'s data can\'t be read from this page right now, directly or through a public relay, so the target is worked out from the exchange prices (it can differ slightly from Kalshi\'s) and Kalshi\'s own prices aren\'t shown. The current window\'s target comes from 1-minute exchange candles (marked ≈); keep the page open across a window\'s start for a closer one.';
     return null;
   }
 }
 const num=x=>x==null||x===''?null:+x;
 function norm(m){return{ticker:String(m.ticker||''),open:Date.parse(m.open_time),close:Date.parse(m.close_time),strike:num(m.floor_strike),
   bid:num(m.yes_bid_dollars),ask:num(m.yes_ask_dollars),last:num(m.last_price_dollars),exp:num(m.expiration_value),result:m.result||'',status:m.status||''}}
+let lastLive=0;
 async function pollLive(){
+  if(kVia==='relay'&&Date.now()-lastLive<5000)return;lastLive=Date.now();
   const n=Math.floor(Date.now()/1000);const j=await kget(`/markets?series_ticker=${SERIES}&limit=10&min_close_ts=${n}&max_close_ts=${n+1860}`);if(!j||!j.markets)return;
   const now=Date.now(),ms=j.markets.map(norm);
   cur=ms.find(m=>m.open<=now&&now<m.close)||null;
@@ -519,7 +527,7 @@ function chips(){
   const now=Date.now(),c=$('chips');c.textContent='';
   const mk=(t,ok)=>{const s=document.createElement('span');s.className='chip '+(ok?'ok':'bad');s.textContent=t;c.appendChild(s)};
   for(const v of Object.values(venues))mk(v.name,v.t&&now-v.t<10000);
-  mk('Kalshi',kalshiOk);
+  mk(kVia==='relay'?'Kalshi (relay)':'Kalshi',kalshiOk);
 }
 function renderVenues(px){
   const now=Date.now(),tb=$('venues');tb.textContent='';
@@ -845,7 +853,7 @@ function render(){
  const dm=mu1/hz,nT=p*Math.exp(dm*left),sl=sd*Math.sqrt(left),dE=nT-wo,ns=nxs,sgn=v=>(v>=0?'+':'-')+'$'+f(Math.abs(v),DP),cl3=v=>v>=0?'up':'dn';
  $('a1d').innerHTML='Predicted price in '+hz+' min: <b style="display:inline">$'+f(ex,DP0)+'</b> (1σ range $'+f(p*Math.exp(mu1-sh),DP0)+' to $'+f(p*Math.exp(mu1+sh),DP0)+')'
   +'<br><b style="display:inline">Next market</b> opens in '+Math.floor(ns/60)+':'+String(ns%60).padStart(2,'0')+' · predicted target <b style="display:inline">$'+f(nT,DP0)+'</b> (1σ range $'+f(p*Math.exp(dm*left-sl),DP0)+' to $'+f(p*Math.exp(dm*left+sl),DP0)+')'
-  +'<br>Next market call (over its own '+WM+' min): <b class="'+(pNext>=.5?'up':'dn')+'" style="display:inline">'+(pNext>=.5?'▲ UP':'▼ DOWN')+'</b> <span class="l">chance '+f(pNext*100,0)+'% ('+(Math.max(pNext,1-pNext)<.55?'toss-up':Math.max(pNext,1-pNext)<.65?'slight lean':Math.max(pNext,1-pNext)<.8?'likely':'strong')+', from '+histTxt+(pn!==null?(agreeN?' and the model agreeing':' with the model leaning the other way'):', model lean not yet reliable')+')</span>'
+  +'<br>Next market call (over its own '+WM+' min): <b class="'+(pNext>=.5?'up':'dn')+'" style="display:inline">'+(pNext>=.5?'▲ UP':'▼ DOWN')+'</b> <span class="l">chance '+f(pNext*100,0)+'% ('+(Math.max(pNext,1-pNext)<.55?'toss-up':Math.max(pNext,1-pNext)<.65?'slight lean':Math.max(pNext,1-pNext)<.8?'likely':'strong')+', from '+histTxt+(pn!==null?(agreeN?' and the model agreeing':' with the model leaning the other way'):', model lean not yet reliable')+'; this pattern call has not been tested on past data)</span>'
   +'<br>Current market ends ('+$('left').textContent+'): <span class="'+(cu?'up':'dn')+'">'+(cu?'▲ UP':'▼ DOWN')+' '+f(cf*100,0)+'%</span> · expected $'+f(nT,DP)+' (<span class="'+cl3(dE)+'">'+sgn(dE)+'</span> vs current target)'
   +'<br>Data-driven part: '+md.txt+'<br>This forecast\'s live record: '+fcStat();
  if(haveMkt){const eu=(pUp-mkp/100)*100,ed=(pDn-(1-mkp/100))*100;
@@ -1005,7 +1013,7 @@ function render(){
  const dm=mu1/hz,nT=p*Math.exp(dm*left),sl=sd*Math.sqrt(left),dE=nT-wo,ns=nxs,sgn=v=>(v>=0?'+':'-')+'$'+f(Math.abs(v)),cl3=v=>v>=0?'up':'dn';
  $('a1d').innerHTML='Predicted price in '+hz+' min: <b style="display:inline">$'+f(ex,0)+'</b> (1σ range $'+f(p*Math.exp(mu1-sh),0)+' to $'+f(p*Math.exp(mu1+sh),0)+')'
   +'<br><b style="display:inline">Next market</b> opens in '+Math.floor(ns/60)+':'+String(ns%60).padStart(2,'0')+' · predicted target <b style="display:inline">$'+f(nT,0)+'</b> (1σ range $'+f(p*Math.exp(dm*left-sl),0)+' to $'+f(p*Math.exp(dm*left+sl),0)+')'
-  +'<br>Next market call (over its own 15 min): <b class="'+(pNext>=.5?'up':'dn')+'" style="display:inline">'+(pNext>=.5?'▲ UP':'▼ DOWN')+'</b> <span class="l">chance '+f(pNext*100,0)+'% ('+(Math.max(pNext,1-pNext)<.55?'toss-up':Math.max(pNext,1-pNext)<.65?'slight lean':Math.max(pNext,1-pNext)<.8?'likely':'strong')+', from '+histTxt+(pn!==null?(agreeN?' and the model agreeing':' with the model leaning the other way'):', model lean not yet reliable')+')</span>'
+  +'<br>Next market call (over its own 15 min): <b class="'+(pNext>=.5?'up':'dn')+'" style="display:inline">'+(pNext>=.5?'▲ UP':'▼ DOWN')+'</b> <span class="l">chance '+f(pNext*100,0)+'% ('+(Math.max(pNext,1-pNext)<.55?'toss-up':Math.max(pNext,1-pNext)<.65?'slight lean':Math.max(pNext,1-pNext)<.8?'likely':'strong')+', from '+histTxt+(pn!==null?(agreeN?' and the model agreeing':' with the model leaning the other way'):', model lean not yet reliable')+'; this pattern call has not been tested on past data)</span>'
   +'<br>Current market ends ('+$('left').textContent+'): <span class="'+(cu?'up':'dn')+'">'+(cu?'▲ UP':'▼ DOWN')+' '+f(cf*100,0)+'%</span> · expected $'+f(nT,0)+' (<span class="'+cl3(dE)+'">'+sgn(dE)+'</span> vs current target)'
   +'<br>Data-driven part: '+md.txt+'<br>This forecast\'s live record: '+fcStat();
  const mk=parseFloat($('mk').value);
@@ -1099,7 +1107,7 @@ function avgS(a,b){const s=samples.filter(x=>x.t>=a/1000&&x.t<b/1000);return s.l
 /* price to beat per window: {v,src} src = cl | own | candle */
 let tg=new Map(Object.entries(store.get('p5_tgt',{})).map(([k,v])=>[+k,v]));
 function saveT(){store.set('p5_tgt',Object.fromEntries([...tg].sort((a,b)=>a[0]-b[0]).slice(-30)))}
-function target(o){
+function estTarget(o){
  const have=tg.get(o);if(have&&have.src==='cl')return have;
  if(Date.now()<o)return null;
  const c=twapCL(o-60000,o);if(c!=null){tg.set(o,{v:c,src:'cl'});saveT();return tg.get(o)}
@@ -1114,6 +1122,27 @@ async function candleTarget(o){
   if(c&&!tg.has(o)){tg.set(o,{v:(+c[1]+ +c[2]+ +c[3]+ +c[4])/4+(gapV||0),src:'candle'});saveT()}}
  catch(e){setTimeout(()=>cTried.delete(o),20000)}
 }
+/* Polymarket's own open/close prices per window (its site's price lookup) */
+const RL=[u=>u,u=>'https://corsproxy.io/?url='+encodeURIComponent(u),u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u),u=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u)];
+let rI=0;
+async function rget(u,ok){for(let k=0;k<RL.length;k++){const i=(rI+k)%RL.length;
+ try{const v=i?u+(u.includes('?')?'&':'?')+'_='+Math.floor(Date.now()/3000):u;const r=await fetch(RL[i](v),{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();if(ok&&!ok(j))throw 0;rI=i;return{j,via:i?'relay':'direct'}}catch(e){}}
+ return null}
+const iso=ms=>new Date(ms).toISOString().replace('.000Z','Z');
+let ofp=new Map(Object.entries(store.get('p5_ofp',{})).map(([k,v])=>[+k,v])),ofOk=null,ofVia='';const ofBusy=new Set();
+function saveO(){store.set('p5_ofp',Object.fromEntries([...ofp].sort((a,b)=>a[0]-b[0]).slice(-60)))}
+async function ofpGet(o){if(ofBusy.has(o))return;ofBusy.add(o);
+ try{const x=await rget(`https://polymarket.com/api/crypto/crypto-price?symbol=BTC&eventStartTime=${iso(o)}&variant=fiveminute&endDate=${iso(o+W5)}`,j=>j&&(j.openPrice!=null||j.closePrice!=null||j.incomplete!=null));
+  if(!x){if(ofOk!==true)ofOk=false;return}ofOk=true;ofVia=x.via;const j=x.j;
+  const op=j.openPrice!=null&&+j.openPrice>0?+j.openPrice:null,cp=j.closePrice!=null&&+j.closePrice>0?+j.closePrice:null;
+  if(op!=null){ofp.set(o,{open:op,close:cp,done:!!j.completed&&cp!=null});saveO()}}
+ finally{ofBusy.delete(o)}}
+let gaps=store.get('p5_gaps',[]);
+function target(o){
+ const f=ofp.get(o),e=estTarget(o);
+ if(f&&f.open!=null){if(e&&(e.src==='cl'||e.src==='candle'||e.src==='own')&&!gaps.some(g=>g.o===o)){gaps.push({o,src:e.src,d:e.v-f.open});gaps=gaps.slice(-80);store.set('p5_gaps',gaps)}return{v:f.open,src:'pm'}}
+ return e}
+function gapTxt(src){const g=gaps.filter(x=>x.src===src).map(x=>Math.abs(x.d)).sort((a,b)=>a-b);if(g.length<3)return'';const m=g[Math.floor(g.length/2)];return ` On this phone it has been off by a median of ${fm(m)} (${g.length} windows checked).`}
 /* volatility, per-second variance in price terms (log) */
 let candleVar=null;
 async function loadVol(){try{const r=await fetch('https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60',{cache:'no-store'});const j=await r.json();
@@ -1136,7 +1165,7 @@ function settleDist(close,S){
 /* Polymarket market data (Gamma API); may be blocked in some browsers */
 let pmOk=null;const mk=new Map(); // open -> {bid,ask,up,closed,res}
 async function gm(o){
- try{const r=await fetch('https://gamma-api.polymarket.com/events?slug='+slugOf(o),{cache:'no-store'});if(!r.ok)throw Error(r.status);const j=await r.json();pmOk=true;
+ try{const x=await rget('https://gamma-api.polymarket.com/events?slug='+slugOf(o),j=>Array.isArray(j));if(!x)throw 0;const j=x.j;pmOk=true;
   const ev=Array.isArray(j)?j[0]:null,m=ev&&ev.markets&&ev.markets[0];if(!m){mk.set(o,{missing:true});return}
   const P=x=>{try{return typeof x==='string'?JSON.parse(x):x}catch(e){return null}};
   const outs=P(m.outcomes)||[],prices=(P(m.outcomePrices)||[]).map(Number),ui=Math.max(0,outs.findIndex(x=>/^up$/i.test(x)));
@@ -1146,16 +1175,17 @@ async function gm(o){
   mk.set(o,{bid:first?bid:(ask!=null?1-ask:null),ask:first?ask:(bid!=null?1-bid:null),up:isFinite(up)?up:null,closed:!!m.closed,res})}
  catch(e){if(pmOk!==true)pmOk=false}}
 let histFilled=false;
-async function pollPM(){const o=Math.floor(Date.now()/W5)*W5;await gm(o);if(Date.now()-o>W5-90000)gm(o+W5)}
-async function fillHist(){if(histFilled||pmOk===false)return;histFilled=true;const o=Math.floor(Date.now()/W5)*W5;for(let i=1;i<=24;i++){if(pmOk===false)break;await gm(o-i*W5)}}
-async function pollRes(){const o=Math.floor(Date.now()/W5)*W5;for(let i=1;i<=4;i++){const x=mk.get(o-i*W5);if(!x||x.res==null)await gm(o-i*W5)}}
+let pmN=0;async function pollPM(){const o=Math.floor(Date.now()/W5)*W5;const f=ofp.get(o);if(!f||f.open==null)ofpGet(o);if((pmN++)%2)return;await gm(o);if(Date.now()-o>W5-90000)gm(o+W5)}
+async function fillHist(){if(histFilled)return;histFilled=true;const o=Math.floor(Date.now()/W5)*W5;for(let i=1;i<=24;i++){const f=ofp.get(o-i*W5);if(!(f&&f.done)&&ofOk!==false)await ofpGet(o-i*W5);if(i<=12&&pmOk!==false&&!(f&&f.done))await gm(o-i*W5)}}
+async function pollRes(){const o=Math.floor(Date.now()/W5)*W5;for(let i=1;i<=4;i++){const a=o-i*W5,f=ofp.get(a);if(!(f&&f.done))await ofpGet(a);const x=mk.get(a);if((!f||!f.done)&&(!x||x.res==null))await gm(a)}}
 
 /* own results: computed from Chainlink averages */
-let own=store.get('p5_own',{});
+let own=store.get('p5_own',{}),nxLog=store.get('p5_nx',[]);
+function scoreNx(){let ch=false;for(const x of nxLog){if(x.out==null){const r=result(x.o);if(r){x.out=r.up;ch=true}}}if(ch)store.set('p5_nx',nxLog)}
 function ownResults(){const o=Math.floor(Date.now()/W5)*W5;
  for(let i=1;i<=3;i++){const a=o-i*W5;if(own[a]!=null)continue;const t=tg.get(a),e=twapCL(a+W5-60000,a+W5);
   if(t&&t.src==='cl'&&e!=null&&Date.now()>a+W5+5000){own[a]={t:t.v,e,up:e>=t.v?1:0};const k=Object.keys(own).sort().slice(-60);own=Object.fromEntries(k.map(x=>[x,own[x]]));store.set('p5_own',own)}}}
-const result=o=>{const m=mk.get(o);if(m&&m.res!=null)return{up:m.res,src:'pm'};if(own[o])return{up:own[o].up,src:'own'};return null};
+const result=o=>{const f=ofp.get(o);if(f&&f.done)return{up:f.close>=f.open?1:0,src:'pm'};const m=mk.get(o);if(m&&m.res!=null)return{up:m.res,src:'pm'};if(own[o])return{up:own[o].up,src:'own'};return null};
 
 /* scorecard */
 let log=store.get('p5_log',[]);const CPS=[120,60,30];
@@ -1178,7 +1208,7 @@ function chips(){const c=$('p5chips');c.textContent='';const add=(t,ok)=>{const 
  add('Chainlink',clLive());add('Coinbase',cbLive());add('Polymarket',pmOk===true)}
 const strength=p=>{const e=Math.abs(p-.5);return e<.05?'coin flip':e<.15?'lean':e<.3?'likely':'strong'};
 function setCall(el,p){if(p==null){el.textContent='…';el.className='big flat';return}el.textContent=p>=.5?'UP':'DOWN';el.className='big '+(p>=.5?'up':'down')}
-const srcTxt={cl:'from Chainlink\'s 60-second average before the open, as this page saw it',own:'from this page\'s own 60-second average (Chainlink feed was down, Coinbase used)',candle:'≈ estimated from a 1-minute candle, since the page wasn\'t open before this window started'};
+const srcTxt={pm:'is Polymarket\'s own number, read from its site',cl:'from Chainlink\'s 60-second average before the open, as this page saw it',own:'from this page\'s own 60-second average (Chainlink feed was down, Coinbase used)',candle:'≈ estimated from a 1-minute candle, since the page wasn\'t open before this window started'};
 
 function render(){
  tick();chips();ownResults();
@@ -1188,15 +1218,16 @@ function render(){
  $('p5live').textContent=fm(S)+(r&&r.src==='cb'?' *':'');
  const b=$('p5banner'),msgs=[];
  if(!clLive())msgs.push(cbLive()?'Chainlink\'s feed isn\'t coming through, so the live price is Coinbase shifted to line up with Chainlink (marked *).':'Waiting for a live price.');
- if(pmOk===false)msgs.push('Polymarket\'s market data can\'t be read from this browser, so Polymarket prices show blank and results come from this page\'s own averages.');
+ if(pmOk===false&&ofOk===false)msgs.push('Polymarket\'s data can\'t be read from this browser, even through a public relay, so the price to beat is this page\'s estimate (≈), Polymarket prices show blank and results come from this page\'s own averages.');
+ else if(pmOk===false)msgs.push('Polymarket\'s odds can\'t be read from this browser, so Polymarket prices show blank.');
  b.style.display=msgs.length?'block':'none';b.textContent=msgs.join(' ');
  const m=mk.get(o),mid=m&&m.bid!=null&&m.ask!=null&&m.ask>0?(m.bid+m.ask)/2:(m?m.up:null);
  $('p5q').textContent=m&&m.bid!=null&&m.ask!=null?`${Math.round(m.bid*100)}¢ / ${Math.round(m.ask*100)}¢`:'–';
  $('p5imp').textContent=mid!=null?pct(mid):'–';
  const T=target(o);
- P5.price=S;P5.at=Date.now();P5.open=o;P5.target=T?T.v:null;P5.approx=!!(T&&T.src==='candle');P5.src=T?{cl:'Chainlink 60-second average',own:"the page's own 60-second average",candle:'≈ from a 1-minute candle'}[T.src]:'';P5.mid=mid;P5.live=r?(r.src==='cl'?'Chainlink':'Coinbase backup'):'';
- $('p5target').textContent=T?fm(T.v)+(T.src==='candle'?' ≈':''):'–';
- $('p5tsrc').textContent=T?'Price to beat '+srcTxt[T.src]+'.':'Price to beat: waiting for data.';
+ P5.price=S;P5.at=Date.now();P5.open=o;P5.target=T?T.v:null;P5.approx=!!(T&&T.src!=='pm');P5.src=T?{pm:"Polymarket's own price to beat",cl:'Chainlink 60-second average',own:"the page's own 60-second average",candle:'≈ from a 1-minute candle'}[T.src]:'';P5.mid=mid;P5.live=r?(r.src==='cl'?'Chainlink':'Coinbase backup'):'';
+ $('p5target').textContent=T?fm(T.v)+(T.src==='pm'?' ✓':' ≈'):'–';
+ $('p5tsrc').textContent=T?'Price to beat '+srcTxt[T.src]+'.'+(T.src==='pm'?(ofVia==='relay'?' It was read through a public relay.':''):(ofOk===false?' Polymarket\'s own number couldn\'t be read, so this is this page\'s estimate.':' Waiting for Polymarket\'s own number.')+gapTxt(T.src)):'Price to beat: waiting for data.';
  const nm=mk.get(o+W5);$('p5nxQ').textContent=nm&&nm.bid!=null&&nm.ask!=null?`${Math.round(nm.bid*100)}¢ / ${Math.round(nm.ask*100)}¢`:'–';
  $('p5nxTitle').textContent=`${et(close)}–${et(close+W5)} ET · ${slugOf(close)}`;
  if(S==null||!T){$('p5prob').textContent=S==null?'Waiting for a live price':'Waiting for the price to beat';setCall($('p5call'),null);draw(null);renderHist();return}
@@ -1214,6 +1245,13 @@ function render(){
  if(left>75){const fl=d>=0?F4(Math.SQRT2*(-d)/(SCALE*s1)):1-F4(Math.SQRT2*(-d)/(SCALE*s1));$('p5m1c').textContent=pct(fl)}else $('p5m1c').textContent=left>0?'settling':'–';
  // next window
  const sig=Math.sqrt(sig2())*S,sdN=Math.sqrt(D.sd*D.sd+sig*sig*300);
+ const s5=Math.sqrt(sig2()*300)*S,mv=D.mean-T.v,big=left<=60&&Math.abs(mv)>1.5*s5;
+ $('p5nxCall').textContent=big?(mv>0?'DOWN 59%':'UP 59%'):'No call';$('p5nxCall').className=big?(mv>0?'down':'up'):'';
+ if(big&&!nxLog.some(x=>x.o===close)){nxLog.push({o:close,up:mv>0?0:1,out:null});nxLog=nxLog.slice(-300);store.set('p5_nx',nxLog)}
+ const nd=nxLog.filter(x=>x.out!=null),nh=nd.filter(x=>x.out===x.up).length;
+ $('p5nxNote').textContent=(big?`This window is moving ${fm(Math.abs(mv),0)}, more than 1.5 times the usual 5-minute move. After moves that big, the next window went the other way 59% of the time in past data (82 of 139). That may still be luck, and Polymarket traders may already price it in.`:'No call. In past 5-minute data, the only pattern that beat a coin flip was a reversal after a window moved more than 1.5 times the usual size. A call shows here in the last minute only when this window is moving that much.')+(nd.length?` Live record on this phone: ${nh} of ${nd.length}.`:'');
+ const pf=result(o-W5),pv=(()=>{const f=ofp.get(o-W5);if(f&&f.done)return f.close-f.open;const x=own[o-W5];return x?x.e-x.t:null})();
+ if(pv!=null&&Math.abs(pv)>1.5*s5)$('p5note').textContent+=($('p5note').textContent?' · ':'')+`The last window moved ${fm(Math.abs(pv),0)} ${pv>0?'up':'down'}, over 1.5 times the usual size. After moves like that, the next window went ${pv>0?'down':'up'} 59% of the time in past data.`;
  $('p5nxTarget').textContent=`${fm(D.mean,0)} ± ${fm(zq(.9)*D.sd,0)}`;$('p5nxEnd').textContent=`${fm(D.mean+zq(.1)*sdN,0)} – ${fm(D.mean+zq(.9)*sdN,0)}`;
  draw({o,close,T:T.v,D});renderHist();
 }
@@ -1234,12 +1272,12 @@ function draw(st){
 }
 const P5=window.P5={price:null,at:0,target:null,open:null,src:'',approx:false,mid:null,live:'',
  avg(a,b){const c=twapCL(a,b);return c!=null?c:avgS(a,b)},
- settled(c){const x=own[c-W5];return x?x.e:null},
- strikeAt(o){const x=own[o];return x?x.t:(tg.get(o)?tg.get(o).v:null)},
- result(o){const m=mk.get(o);return m&&m.res!=null?m.res:null}};
+ settled(c){const f=ofp.get(c-W5);if(f&&f.done)return f.close;const x=own[c-W5];return x?x.e:null},
+ strikeAt(o){const f=ofp.get(o);if(f&&f.open!=null)return f.open;const x=own[o];return x?x.t:(tg.get(o)?tg.get(o).v:null)},
+ result(o){const r=result(o);return r&&r.src==='pm'?r.up:null}};
 connectCL();connectCB();loadVol();renderScore();
 if(window.__monPane)window.__monPane({K:P5,sfx:'m5',cfg:{dp:2,dp0:0,cb:'BTC-USD',krRest:'XBTUSD',bs:'btcusd',lag:3},ws:300,word:'Polymarket',logAt:.75,store:'mon5calls',span:1800,clTicks:()=>cl});
-setInterval(render,250);setInterval(()=>{pollPM();scoreLog()},4000);setInterval(pollRes,20000);setInterval(loadVol,300000);
+setInterval(render,250);setInterval(()=>{pollPM();scoreLog();scoreNx()},4000);setInterval(pollRes,20000);setInterval(loadVol,300000);
 pollPM().then(fillHist);addEventListener('resize',render);
 })();
 
