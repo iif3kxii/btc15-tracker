@@ -11,3 +11,6 @@ A second tab at the top tracks Polymarket's Bitcoin Up or Down 5-minute markets 
 
 
 Price to beat: the 5-minute tab reads Polymarket's own open and close prices per window from the price lookup on polymarket.com (through a public relay if the browser can't read it directly), and only estimates when that fails. The 15-minute tab reads Kalshi through a public relay when Kalshi can't be read directly. Next-window calls on the 5-minute tab are limited to the one pattern that held up in a backtest of 1,389 windows (Dec 17 to 21, 2026): a reversal after a move over 1.5 times the usual size, 59% (82 of 139).
+
+
+Gold (KXGOLD15M): settles on the close of the 1-minute Pyth GOLD candle at the window end vs the one at the window start (no 60-second average). Pyth's feed needs an API key, so the live price is PAX Gold (PAXG) from Coinbase, Kraken, Bitstamp and Gemini, shifted by the gap measured against Kalshi (about $21 below gold on Dec 23, 2026). Kalshi gold runs Sunday evening to Friday with a daily break 5:00 to 6:15 PM ET.

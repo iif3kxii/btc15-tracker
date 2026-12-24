@@ -147,9 +147,9 @@ button{font:inherit;background:#0f141b;color:var(--ink);border:1px solid var(--l
   </details>
 
   <details class="card"><summary>How it works</summary>
-    <p><b>Target</b>: average of the 60 one-second CF Benchmarks <span id="idxName">BRTI</span> prices in the minute before the window opens, which is the previous window's settle. <b>Settle</b>: the same average over the final minute; a tie counts as Up.</p>
-    <p><b>Live price</b>: median of the Coinbase, Kraken, Bitstamp and Gemini mid prices that are live for this coin, corrected by the gap measured against Kalshi's own numbers.</p>
-    <p><b>Model</b>: drift-free random walk with fat tails, using recent volatility and the part of the final-minute average already locked in.</p>
+    <p id="hwT"><b>Target</b>: average of the 60 one-second CF Benchmarks <span id="idxName">BRTI</span> prices in the minute before the window opens, which is the previous window's settle. <b>Settle</b>: the same average over the final minute; a tie counts as Up.</p>
+    <p id="hwL"><b>Live price</b>: median of the Coinbase, Kraken, Bitstamp and Gemini mid prices that are live for this coin, corrected by the gap measured against Kalshi's own numbers.</p>
+    <p id="hwM"><b>Model</b>: drift-free random walk with fat tails, using recent volatility and the part of the final-minute average already locked in.</p>
     <p><b>Backtest</b>: <span id="btText"></span></p>
   </details>
 </main>
@@ -355,7 +355,9 @@ const COINS={
  NEAR:{name:'NEAR',idx:'NEARUSD_RTI',dp:4,dp0:3,tick:0.0001,vol:0.0041,cb:'NEAR-USD',kr:['NEAR/USD'],krRest:'NEARUSD',bs:'nearusd',gm:'NEARUSD',
   bt:'184 windows from Dec 13 to 15, 2026: Up won 42.4% while NEAR fell; 2 windows ended exactly on the target and paid Up. Nothing at the open beat a coin flip.'},
  ZEC:{name:'Zcash',idx:'ZECUSD_RTI',dp:2,dp0:1,tick:0.0001,vol:0.0057,cb:'ZEC-USD',kr:['ZEC/USD'],krRest:'ZECUSD',bs:'zecusd',gm:'ZECUSD',
-  bt:'184 windows from Dec 13 to 15, 2026: Up won 44.6% while ZEC fell. It moves about twice as much as BTC in 15 minutes. Nothing at the open beat a coin flip.'}
+  bt:'184 windows from Dec 13 to 15, 2026: Up won 44.6% while ZEC fell. It moves about twice as much as BTC in 15 minutes. Nothing at the open beat a coin flip.'},
+ GOLD:{name:'Gold',idx:'Pyth GOLD',dp:2,dp0:1,tick:0.01,vol:0.0012,cb:'PAXG-USD',kr:['PAXG/USD'],krRest:'PAXGUSD',bs:'paxgusd',gm:'PAXGUSD',settle:'point',off0:21,hours:'gold',
+  bt:'131 windows from Dec 22 to 24, 2026: Up won 54.2% while gold rose. After a move over 1.5 times the usual size, the next window went the other way 11 of 19 times, far too few to mean anything. Nothing else was tested on so little data. No model reliably predicts 15-minute moves.'}
 };
 const COIN=(()=>{const q=(new URLSearchParams(location.search).get('c')||'').toUpperCase();if(COINS[q])return q;try{const s=localStorage.getItem('k15_coin');if(COINS[s])return s}catch(e){}return 'BTC'})();
 try{localStorage.setItem('k15_coin',COIN)}catch(e){}
@@ -365,6 +367,9 @@ document.getElementById('ttl').textContent=`${COIN} 15-min tracker`;
 document.getElementById('ttlSub').textContent=`Kalshi ${SERIES} · ${CFG.name} · read-only`;
 document.getElementById('idxName').textContent=CFG.idx;
 document.getElementById('btText').textContent=CFG.bt;
+if(CFG.settle==='point'){document.getElementById('hwT').innerHTML='<b>Target</b>: the close of the 1-minute Pyth GOLD candle at the moment the window opens, which is the previous window\'s settle (after the daily break it is a fresh price). <b>Settle</b>: the close of the 1-minute Pyth GOLD candle when the window ends, rounded to 2 decimals. Up wins if the settle is at or above the target. There is no 60-second average, so a last-second move counts.';
+ document.getElementById('hwL').innerHTML='<b>Live price</b>: Pyth\'s gold feed can\'t be read from this page, so it uses PAX Gold (PAXG), a token backed by one ounce of gold, from Coinbase, Kraken, Bitstamp and Gemini, shifted by the gap measured against Kalshi\'s own numbers. Until the page has seen Kalshi\'s numbers it assumes PAXG trades about $21 below gold, as it did on Dec 23.';
+ document.getElementById('hwM').innerHTML='<b>Model</b>: drift-free random walk with fat tails, using recent volatility. Kalshi gold runs Sunday evening to Friday, with a daily break from 5:00 to 6:15 PM ET, and no markets on weekends.'}
 {const nav=document.getElementById('coins');for(const c of Object.keys(COINS)){const a=document.createElement('a');a.href='?c='+c;a.textContent=c;if(c===COIN){a.className='on';a.setAttribute('aria-current','page')}nav.appendChild(a)}
  const on=nav.querySelector('.on');if(on)on.scrollIntoView({inline:'center',block:'nearest'})}
 const DIRECT='https://api.elections.kalshi.com/trade-api/v2';
@@ -407,7 +412,7 @@ function rawProxy(){
 
 /* ---------- basis (proxy vs Kalshi) ---------- */
 let basis=store.get(PFX+'basis',[]); // {ts, kind, kalshi, proxy}
-function offset(){const g=basis.slice(-8).map(b=>b.kalshi-b.proxy).sort((a,b)=>a-b);if(!g.length)return 0;const n=g.length;return n%2?g[(n-1)/2]:(g[n/2-1]+g[n/2])/2}
+function offset(){const g=basis.slice(-8).map(b=>b.kalshi-b.proxy).sort((a,b)=>a-b);if(!g.length)return CFG.off0||0;const n=g.length;return n%2?g[(n-1)/2]:(g[n/2-1]+g[n/2])/2}
 
 /* ---------- 1-second samples ---------- */
 const samples=[]; // {t (sec), raw}
@@ -416,6 +421,10 @@ function tick(){
   const sec=Math.floor(Date.now()/1000);
   if(sec!==lastSec){lastSec=sec;const r=rawProxy();if(r){samples.push({t:sec,raw:r});if(samples.length>7300)samples.shift()}}
 }
+const PT=CFG.settle==='point',refMin=PT?1:45;
+function refAt(tSec){return PT?avgRaw(tSec-3,tSec+1):avgRaw(tSec-60,tSec)}
+function goldClosed(){if(CFG.hours!=='gold')return false;const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour12:false,weekday:'short',hour:'2-digit',minute:'2-digit'}).formatToParts(new Date()),m={};p.forEach(x=>m[x.type]=x.value);
+  const mins=(+m.hour%24)*60+(+m.minute),d=m.weekday;if(d==='Sat')return true;if(d==='Fri'&&mins>=1020)return true;if(d==='Sun'&&mins<1095)return true;return mins>=1020&&mins<1095}
 function avgRaw(fromSec,toSec){const s=samples.filter(x=>x.t>=fromSec&&x.t<toSec);return s.length?{avg:s.reduce((a,b)=>a+b.raw,0)/s.length,n:s.length}:null}
 
 /* ---------- statistics ---------- */
@@ -436,6 +445,7 @@ function sig2(){const h=sig2Hist,l=liveSig2();if(h&&l)return .5*h+.5*l;return h|
 
 function settleDist(closeMs,S){
   const v=sig2()*S*S,now=Date.now(),tau=(closeMs-now)/1000,L=60,c=closeMs/1000;
+  if(PT)return{mean:S,sd:Math.sqrt(v*Math.max(tau,0)),locked:0,obsAvg:S};
   if(tau>L)return{mean:S,sd:Math.sqrt(v*(tau-L+L/3)),locked:0};
   const obs=samples.filter(x=>x.t>=c-L&&x.t<c),off=offset();
   const m=Math.max(0,Math.ceil(tau)),nObs=Math.max(0,L-m);
@@ -465,11 +475,11 @@ async function kget(path){
 const num=x=>x==null||x===''?null:+x;
 function norm(m){return{ticker:String(m.ticker||''),open:Date.parse(m.open_time),close:Date.parse(m.close_time),strike:num(m.floor_strike),
   bid:num(m.yes_bid_dollars),ask:num(m.yes_ask_dollars),last:num(m.last_price_dollars),exp:num(m.expiration_value),result:m.result||'',status:m.status||''}}
-let lastLive=0;
+let lastLive=0,liveEmpty=false;
 async function pollLive(){
   if(kVia==='relay'&&Date.now()-lastLive<5000)return;lastLive=Date.now();
   const n=Math.floor(Date.now()/1000);const j=await kget(`/markets?series_ticker=${SERIES}&limit=10&min_close_ts=${n}&max_close_ts=${n+1860}`);if(!j||!j.markets)return;
-  const now=Date.now(),ms=j.markets.map(norm);
+  const now=Date.now(),ms=j.markets.map(norm);liveEmpty=!ms.length;
   cur=ms.find(m=>m.open<=now&&now<m.close)||null;
   nxt=cur?ms.find(m=>m.open>=cur.close-1000&&m.ticker!==cur.ticker)||null:ms.filter(m=>m.open>now).sort((a,b)=>a.open-b.open)[0]||null;
   if(kalshiOk)$('banner').style.display='none';
@@ -484,7 +494,7 @@ async function pollHist(){
 /* compare proxy averages with Kalshi numbers */
 function checkBasis(){
   const seen=new Set(basis.map(b=>b.kind+b.ts));
-  const add=(ts,kind,kalshi)=>{if(seen.has(kind+ts))return;const a=avgRaw(ts/1000-60,ts/1000);if(a&&a.n>=50){basis.push({ts,kind,kalshi,proxy:a.avg});seen.add(kind+ts)}};
+  const add=(ts,kind,kalshi)=>{if(seen.has(kind+ts))return;const a=refAt(ts/1000);if(a&&a.n>=(PT?1:50)){basis.push({ts,kind,kalshi,proxy:a.avg});seen.add(kind+ts)}};
   for(const m of hist)add(m.close,'settle',m.exp);
   if(cur&&cur.strike)add(cur.open,'target',cur.strike);
   basis.sort((a,b)=>a.ts-b.ts);basis=basis.slice(-40);store.set(PFX+'basis',basis);
@@ -544,21 +554,21 @@ function strength(p){const e=Math.abs(p-.5);return e<.05?'coin flip':e<.15?'lean
 
 function selfTargets(){
   const now=Date.now(),o=Math.floor(now/W)*W;
-  for(const t of [o-W,o]){if(!selfT.has(t)&&now>=t){const a=avgRaw(t/1000-60,t/1000);if(a&&a.n>=45){selfT.set(t,a.avg+offset());try{localStorage.setItem(PFX+'self',JSON.stringify(Object.fromEntries([...selfT].slice(-8))))}catch(e){}}}}
+  for(const t of [o-W,o]){if(!selfT.has(t)&&now>=t+(PT?1500:0)){const a=refAt(t/1000);if(a&&a.n>=refMin){selfT.set(t,a.avg+offset());try{localStorage.setItem(PFX+'self',JSON.stringify(Object.fromEntries([...selfT].slice(-8))))}catch(e){}}}}
 }
 let bfTried=new Set(),candleT=new Set();
 async function backfill(){const o0=Math.floor(Date.now()/W)*W;await backfillAt(o0);await backfillAt(o0-W)}
 async function backfillAt(o){
   if(selfT.has(o)||bfTried.has(o)||Date.now()<o+5000)return;bfTried.add(o);
   const s=(o-60000)/1000,vals=[];
-  try{const r=await fetch(`https://api.exchange.coinbase.com/products/${CFG.cb}/candles?granularity=60&start=${new Date(o-60000).toISOString()}&end=${new Date(o).toISOString()}`,{cache:'no-store'});const j=await r.json();const c=Array.isArray(j)&&j.find(x=>x[0]===s);if(c)vals.push((+c[1]+ +c[2]+ +c[3]+ +c[4])/4)}catch(e){}
-  try{const r=await fetch(`https://api.kraken.com/0/public/OHLC?pair=${CFG.krRest}&interval=1&since=${s-120}`,{cache:'no-store'});const j=await r.json();const k=Object.keys(j.result||{}).find(x=>x!=='last');const c=k&&j.result[k].find(x=>+x[0]===s);if(c)vals.push((+c[1]+ +c[2]+ +c[3]+ +c[4])/4)}catch(e){}
+  try{const r=await fetch(`https://api.exchange.coinbase.com/products/${CFG.cb}/candles?granularity=60&start=${new Date(o-60000).toISOString()}&end=${new Date(o).toISOString()}`,{cache:'no-store'});const j=await r.json();const c=Array.isArray(j)&&j.find(x=>x[0]===s);if(c)vals.push(PT?+c[4]:(+c[1]+ +c[2]+ +c[3]+ +c[4])/4)}catch(e){}
+  try{const r=await fetch(`https://api.kraken.com/0/public/OHLC?pair=${CFG.krRest}&interval=1&since=${s-120}`,{cache:'no-store'});const j=await r.json();const k=Object.keys(j.result||{}).find(x=>x!=='last');const c=k&&j.result[k].find(x=>+x[0]===s);if(c)vals.push(PT?+c[4]:(+c[1]+ +c[2]+ +c[3]+ +c[4])/4)}catch(e){}
   if(vals.length){if(!selfT.has(o)){selfT.set(o,vals.reduce((a,b)=>a+b,0)/vals.length+offset());candleT.add(o);try{localStorage.setItem(PFX+'self',JSON.stringify(Object.fromEntries([...selfT].slice(-8))))}catch(e){}}}
   else setTimeout(()=>bfTried.delete(o),20000);
 }
 function synth(){const o=Math.floor(Date.now()/W)*W;return{ticker:candleT.has(o)?'target from 1-min candles, approximate':'estimated from exchanges',open:o,close:o+W,strike:selfT.has(o)?selfT.get(o):null,bid:null,ask:null,last:null}}
 window.K15={coin:COIN,cfg:CFG,price:null,target:null,approx:false,src:'',open:null,close:null,mid:null,at:0,
-  avg(a,b){const r=avgRaw(a/1000,b/1000);return r&&r.n>=45?r.avg+offset():null},
+  avg(a,b){const r=PT?refAt(b/1000):avgRaw(a/1000,b/1000);return r&&r.n>=refMin?r.avg+offset():null},
   settled(closeMs){const m=hist.find(x=>x.close===closeMs);return m?m.exp:null},
   strikeAt(openMs){const m=hist.find(x=>x.open===openMs);return m?m.strike:(cur&&cur.open===openMs&&/^KX/.test(cur.ticker)?cur.strike:null)}};
 function render(){selfTargets();if(kalshiOk===false)backfill();
@@ -569,11 +579,11 @@ function render(){selfTargets();if(kalshiOk===false)backfill();
   const s1=samples.length?samples[samples.length-1]:null,f=sec=>{const x=samples.find(q=>q.t>=lastSec-sec);return x?x.raw:null};
   const mom=(a,id)=>{const el=$(id);if(!s1||!a){el.textContent='–';return}const d=s1.raw-a;el.textContent=(d>=0?'+':'−')+fmt(Math.abs(d));el.className=d>=0?'up':'down'};
   mom(f(60),'m1');mom(f(300),'m5');
-  if(kalshiOk===false&&(!cur||Date.now()>=cur.close||cur.ticker==='estimated from exchanges'))cur=synth(),nxt=null;
+  if(kalshiOk===false&&(!cur||Date.now()>=cur.close||cur.ticker==='estimated from exchanges'))cur=goldClosed()?null:synth(),nxt=null;
   {const K=window.K15,real=!!(cur&&/^KX/.test(cur.ticker));K.price=S;K.at=Date.now();K.open=cur?cur.open:null;K.close=cur?cur.close:null;K.target=cur?cur.strike:null;
-   K.approx=!!(cur&&!real&&candleT.has(cur.open));K.src=real?"Kalshi's own target":K.approx?'≈ from 1-minute candles':"the tracker's own 60-second average";
+   K.approx=!!(cur&&!real&&candleT.has(cur.open));K.src=real?"Kalshi's own target":K.approx?'≈ from 1-minute candles':(PT?"the tracker's own price at the window start":"the tracker's own 60-second average");
    K.mid=cur&&cur.bid!=null&&cur.ask!=null&&cur.ask>0?(cur.bid+cur.ask)/2:(cur?cur.last:null)}
-  if(!cur){$('curTitle').textContent='Current window';$('prob').textContent=kalshiOk===false?'Kalshi data not loaded':'Waiting for Kalshi';setCall($('call'),null);drawChart(null);return}
+  if(!cur){$('curTitle').textContent='Current window';$('prob').textContent=goldClosed()||(CFG.hours==='gold'&&kalshiOk&&liveEmpty)?'Kalshi gold is closed right now. It runs Sunday evening to Friday, with a daily break from 5:00 to 6:15 PM ET.':kalshiOk===false?'Kalshi data not loaded':'Waiting for Kalshi';setCall($('call'),null);drawChart(null);return}
   $('curTitle').textContent=`${et(cur.open)}–${et(cur.close)} ET`;$('curTicker').textContent=cur.ticker;
   const left=Math.max(0,(cur.close-now)/1000);
   $('left').textContent=`${Math.floor(left/60)}:${String(Math.floor(left%60)).padStart(2,'0')}`;
@@ -591,7 +601,7 @@ function render(){selfTargets();if(kalshiOk===false)backfill();
   $('proj').textContent=fmt(D.mean);
   $('range').textContent=`${fmt(D.mean+zq(.1)*D.sd,DP0)} – ${fmt(D.mean+zq(.9)*D.sd,DP0)}`;
   const ab=$('avgBox');
-  if(left<=60){ab.style.display='block';$('avgText').textContent=`Settle averaging: ${D.locked} of 60 seconds captured · running proxy average ${fmt(D.obsAvg)}`;$('avgBar').style.width=(D.locked/60*100)+'%'}else ab.style.display='none';
+  if(left<=60&&!PT){ab.style.display='block';$('avgText').textContent=`Settle averaging: ${D.locked} of 60 seconds captured · running proxy average ${fmt(D.obsAvg)}`;$('avgBar').style.width=(D.locked/60*100)+'%'}else ab.style.display='none';
   checkpoint(left,p,mid);
   // next window
   const sig=Math.sqrt(sig2())*S;
