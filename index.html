@@ -81,7 +81,7 @@ button{font:inherit;background:#0f141b;color:var(--ink);border:1px solid var(--l
 </style>
 </head>
 <body>
-<div class="ver" id="pageVer">Page version: Dec 24, 6:30 AM ET</div>
+<div class="ver" id="pageVer">Page version: Dec 24, 6:45 AM ET</div>
 <nav class="views" aria-label="Market type"><a href="?v=k15" data-v="k15" class="on">15 min Kalshi</a><a href="?v=pm5" data-v="pm5">5 min Polymarket</a><a href="?v=pmg" data-v="pmg">15 min Polymarket gold</a></nav>
 <div class="duo">
 <main>
@@ -446,6 +446,14 @@ button{font:inherit;background:#0f141b;color:var(--ink);border:1px solid var(--l
 </section>
 
 <script>
+window.XAUF=window.XAUF||{cl:null,py:null,on:false,start(){if(this.on)return;this.on=true;const X=this;
+ const go=()=>{let w;try{w=new WebSocket('wss://ws-live-data.polymarket.com')}catch(e){return setTimeout(go,4000)}let hb;
+  w.onopen=()=>{w.send(JSON.stringify({action:'subscribe',subscriptions:[{topic:'crypto_prices_chainlink',type:'*',filters:JSON.stringify({symbol:'xau/usd'})},{topic:'equity_prices',type:'*',filters:JSON.stringify({symbol:'XAUUSD'})}]}));hb=setInterval(()=>{try{w.send('PING')}catch(e){}},5000)};
+  w.onmessage=e=>{let j;try{j=JSON.parse(e.data)}catch(_){return}if(!j||!j.payload)return;const pl=j.payload,arr=Array.isArray(pl.data)?pl.data:[pl];
+   for(const d of arr){const sym=String(d.symbol||pl.symbol||'').toLowerCase();if(sym&&!/xau/.test(sym))continue;const v=+(d.full_accuracy_value||d.value||d.price),t=+(d.timestamp||j.timestamp)||Date.now();
+    if(!(v>500&&v<50000))continue;if(Date.now()-t>60000)continue;const k=j.topic==='crypto_prices_chainlink'?'cl':j.topic==='equity_prices'?'py':null;if(k)X[k]={v,t:Date.now(),ts:t}}};
+  w.onclose=()=>{clearInterval(hb);setTimeout(go,3000)};w.onerror=()=>{try{w.close()}catch(e){}}};go()},
+ fresh(k){const x=this[k];return x&&Date.now()-x.t<15000?x:null}};
 {
 
 const COINS={
@@ -525,13 +533,30 @@ function rawProxy(){
 let basis=store.get(PFX+'basis',[]); // {ts, kind, kalshi, proxy}
 const med=a=>{const g=[...a].sort((x,y)=>x-y),n=g.length;return n?(n%2?g[(n-1)/2]:(g[n/2-1]+g[n/2])/2):null};
 let calib=null; // gold: {off,mad,n,at}
+let kx=new Map(),kxAt=0,kxOff=null,kxOffAt=0,kxBusy=false,kxLast=0,kxVia='',kxFail=0; // Kalshi's own gold price, 1 per second
+const kxV=ms=>{for(let b=0;b<=3000;b+=1000){const v=kx.get(Math.round(ms/1000)*1000-b);if(v!=null)return v}return null};
+function kxNow(){if(!kx.size)return null;let t=0;for(const k of kx.keys())if(k>t)t=k;return Date.now()-kxAt<15000&&Date.now()-t<20000?{v:kx.get(t),t}:null}
+function evOf(closeMs){const p={};new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'2-digit',month:'short',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(closeMs)).forEach(x=>p[x.type]=x.value);return `${SERIES}-${p.year}${String(p.month).toUpperCase()}${p.day}${p.hour}${p.minute}`}
+async function kxPoll(){
+  if(!PT||kxBusy||goldClosed())return;const now=Date.now();if(now-kxLast<(kxVia==='relay'?4000:2000))return;if(kxFail>=6&&now-kxLast<30000)return;
+  kxBusy=true;kxLast=now;
+  try{const close=cur&&/^KX/.test(cur.ticker)&&now<cur.close?cur.close:Math.ceil(now/W)*W,ev=cur&&/^KX/.test(cur.ticker)&&now<cur.close?cur.ticker.replace(/-[^-]*$/,''):evOf(close);
+    const path=`/live_data/events/${ev}`,ok=j=>j&&j.live_data&&j.live_data.details&&Array.isArray(j.live_data.details.timeseries);let j=null;
+    if(!onLocal&&kxVia!=='relay'||now%60000<4000){try{const r=await fetch(DIRECT+path,{cache:'no-store'});if(r.ok){const x=await r.json();if(ok(x)){j=x;kxVia='direct'}}}catch(e){}}
+    if(!j&&!onLocal){const u=DIRECT+path+'?_='+Math.floor(now/2000);for(let k=0;k<RELAYS.length&&!j;k++){const i=(kRelay+k)%RELAYS.length;try{const r=await fetch(RELAYS[i](u),{cache:'no-store'});if(!r.ok)continue;const x=await r.json();if(ok(x)){j=x;kxVia='relay'}}catch(e){}}}
+    if(!j){kxFail++;return}kxFail=0;
+    for(const q of j.live_data.details.timeseries){const t=+q.t,v=+q.v;if(t>0&&v>0)kx.set(t,v)}
+    const cut=Date.now()-5400000;for(const k of kx.keys())if(k<cut)kx.delete(k);kxAt=Date.now();
+    const g=[];for(const sm of samples.slice(-180)){const v=kx.get(sm.t*1000);if(v!=null)g.push(v-sm.raw)}if(g.length>=5){kxOff=med(g);kxOffAt=Date.now()}}
+  finally{kxBusy=false}}
+setInterval(kxPoll,1000);
 let imp=[],impSec=0; // gold: [ms, offset implied by Kalshi's odds]
 function impOff(){const now=Date.now();imp=imp.filter(x=>now-x[0]<600000);if(imp.length<20)return null;return{off:med(imp.map(x=>x[1])),n:imp.length}}
 function offset(){
-  if(PT){const I=impOff();if(I)return I.off;if(calib&&calib.n>=2&&Date.now()-calib.at<1800000)return calib.off;
+  if(PT){if(kxOff!=null&&Date.now()-kxOffAt<600000)return kxOff;{const X=window.XAUF.fresh('py'),r=X&&rawProxy();if(r)return X.v-r}const I=impOff();if(I)return I.off;if(calib&&calib.n>=2&&Date.now()-calib.at<1800000)return calib.off;
     const g=basis.filter(b=>Date.now()-b.ts<7200000).slice(-8).map(b=>b.kalshi-b.proxy);return g.length?med(g):(CFG.off0||0)}
   const g=basis.slice(-8).map(b=>b.kalshi-b.proxy);return g.length?med(g):(CFG.off0||0)}
-function offState(){if(!PT)return null;{const I=impOff();if(I)return{ok:true,u:1.2,n:I.n,src:'odds'}}if(calib&&calib.n>=2&&Date.now()-calib.at<1800000)return{ok:true,u:Math.max(.6,1.5*calib.mad),n:calib.n};
+function offState(){if(!PT)return null;if(kxNow())return{ok:true,u:0,src:'kalshi'};if(window.XAUF.fresh('py'))return{ok:true,u:.6,src:'pyth'};if(kxOff!=null&&Date.now()-kxOffAt<600000)return{ok:true,u:Math.min(4,.5+(Date.now()-kxOffAt)/120000),src:'kxoff'};{const I=impOff();if(I)return{ok:true,u:1.2,n:I.n,src:'odds'}}if(calib&&calib.n>=2&&Date.now()-calib.at<1800000)return{ok:true,u:Math.max(.6,1.5*calib.mad),n:calib.n};
   const g=basis.filter(b=>Date.now()-b.ts<7200000);return g.length>=3?{ok:true,u:1.5,n:g.length}:{ok:false,u:8,n:g.length}}
 let calBusy=false;
 async function calibGold(){
@@ -555,7 +580,7 @@ function tick(){
   const sec=Math.floor(Date.now()/1000);
   if(sec!==lastSec){lastSec=sec;const r=rawProxy();if(r){samples.push({t:sec,raw:r});if(samples.length>7300)samples.shift()}}
 }
-const PT=CFG.settle==='point',refMin=PT?1:45;
+const PT=CFG.settle==='point',refMin=PT?1:45;if(PT)window.XAUF.start();
 function refAt(tSec){return PT?avgRaw(tSec-3,tSec+1):avgRaw(tSec-60,tSec)}
 function goldClosed(){if(CFG.hours!=='gold')return false;const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour12:false,weekday:'short',hour:'2-digit',minute:'2-digit'}).formatToParts(new Date()),m={};p.forEach(x=>m[x.type]=x.value);
   const mins=(+m.hour%24)*60+(+m.minute),d=m.weekday;if(d==='Sat')return true;if(d==='Fri'&&mins>=1020)return true;if(d==='Sun'&&mins<1095)return true;return mins>=1020&&mins<1095}
@@ -672,6 +697,7 @@ function chips(){
   const mk=(t,ok)=>{const s=document.createElement('span');s.className='chip '+(ok?'ok':'bad');s.textContent=t;c.appendChild(s)};
   for(const v of Object.values(venues))mk(v.name,v.t&&now-v.t<10000);
   mk(kVia==='relay'?'Kalshi (relay)':'Kalshi',kalshiOk);
+  if(PT){mk('Kalshi gold price',!!kxNow());mk('Pyth gold',!!window.XAUF.fresh('py'))}
 }
 function renderVenues(px){
   const now=Date.now(),tb=$('venues');tb.textContent='';
@@ -700,14 +726,14 @@ async function backfillAt(o){
   if(vals.length){if(!selfT.has(o)){selfT.set(o,vals.reduce((a,b)=>a+b,0)/vals.length+offset());candleT.add(o);try{localStorage.setItem(PFX+'self',JSON.stringify(Object.fromEntries([...selfT].slice(-8))))}catch(e){}}}
   else setTimeout(()=>bfTried.delete(o),20000);
 }
-function synth(){const o=Math.floor(Date.now()/W)*W;return{ticker:candleT.has(o)?'target from 1-min candles, approximate':'estimated from exchanges',open:o,close:o+W,strike:selfT.has(o)?selfT.get(o):null,bid:null,ask:null,last:null}}
+function synth(){const o=Math.floor(Date.now()/W)*W;return{ticker:candleT.has(o)?'target from 1-min candles, approximate':'estimated from exchanges',open:o,close:o+W,strike:PT&&kxV(o-1000)!=null?kxV(o-1000):selfT.has(o)?selfT.get(o):null,bid:null,ask:null,last:null}}
 window.K15={coin:COIN,cfg:CFG,price:null,target:null,approx:false,src:'',open:null,close:null,mid:null,at:0,
-  avg(a,b){const r=PT?refAt(b/1000):avgRaw(a/1000,b/1000);return r&&r.n>=refMin?r.avg+offset():null},
+  avg(a,b){if(PT){const v=kxV(b-1000);if(v!=null)return v}const r=PT?refAt(b/1000):avgRaw(a/1000,b/1000);return r&&r.n>=refMin?r.avg+offset():null},
   settled(closeMs){const m=hist.find(x=>x.close===closeMs);return m?m.exp:null},
   strikeAt(openMs){const m=hist.find(x=>x.open===openMs);return m?m.strike:(cur&&cur.open===openMs&&/^KX/.test(cur.ticker)?cur.strike:null)}};
 function render(){selfTargets();if(kalshiOk===false)backfill();
   tick();chips();
-  const raw=rawProxy(),off=offset(),S=raw?raw+off:null,now=Date.now();
+  const raw=rawProxy(),off=offset(),now=Date.now(),KN=PT?kxNow():null,PY=PT&&!KN?window.XAUF.fresh('py'):null,S=KN?KN.v:PY?PY.v:raw?raw+off:null,gsrc=KN?'kalshi':PY?'pyth':'paxg';
   renderVenues(raw);
   $('live').textContent=fmt(S);
   const s1=samples.length?samples[samples.length-1]:null,f=sec=>{const x=samples.find(q=>q.t>=lastSec-sec);return x?x.raw:null};
@@ -727,12 +753,12 @@ function render(){selfTargets();if(kalshiOk===false)backfill();
   $('kimp').textContent=mid!=null?pct(mid):'–';
   if(S==null||cur.strike==null){$('prob').textContent=S==null?'Waiting for exchange prices':(kalshiOk===false?`Target captured at the next window start (${et(cur.close)} ET)`:'Waiting for Kalshi target');setCall($('call'),null);drawChart(null);return}
   const d=S-cur.strike;$('diff').textContent=(d>=0?'+':'−')+fmt(Math.abs(d));$('diff').className=d>=0?'up':'down';
-  if(PT&&mid!=null&&mid>.05&&mid<.95&&left>30&&raw&&/^KX/.test(cur.ticker)){const sec=Math.floor(now/1000);if(sec!==impSec){impSec=sec;const sm=Math.sqrt(sig2()*S*S*left);if(sm>0){const Sk=cur.strike+zq(mid)*sm;imp.push([now,Sk-raw])}}}
+  if(PT&&gsrc==='paxg'&&mid!=null&&mid>.05&&mid<.95&&left>30&&raw&&/^KX/.test(cur.ticker)){const sec=Math.floor(now/1000);if(sec!==impSec){impSec=sec;const sm=Math.sqrt(sig2()*S*S*left);if(sm>0){const Sk=cur.strike+zq(mid)*sm;imp.push([now,Sk-raw])}}}
   const D=settleDist(cur.close,S),OS=offState();if(OS)D.sd=Math.sqrt(D.sd*D.sd+OS.u*OS.u);const p=cdfUp(cur.strike,D.mean,D.sd);
   setCall($('call'),p);
   $('prob').textContent=`${pct(p)} chance of Up · ${strength(p)}`;
   const edge=mid!=null?p-mid:null;
-  $('callNote').textContent=(OS&&!OS.ok?'The live price isn\'t lined up with Kalshi\'s gold price yet, so it can be several dollars off and this call is kept wide. ':'')+(OS&&OS.src==='odds'?'Live price lined up with Kalshi\'s odds over the last 10 minutes. ':'')+(edge!=null&&Math.abs(edge)>.5?'Kalshi\'s price strongly disagrees with this call, so the live price may be off. ':'')+(edge==null?'':`Model minus Kalshi: ${(edge>=0?'+':'')+(edge*100).toFixed(1)} points${Math.abs(edge)<.05?' (in line with the market)':''}`);
+  $('callNote').textContent=(PT?(gsrc==='kalshi'?'Live price is Kalshi\'s own gold price, the one it settles on. ':gsrc==='pyth'?'Kalshi\'s own gold price couldn\'t be read, so the live price is Pyth\'s gold price from Polymarket\'s feed, the same source Kalshi uses. ':'Kalshi\'s own gold price couldn\'t be read, so the live price is PAX Gold shifted to Kalshi\'s numbers and can be a few dollars off. '):'')+(OS&&!OS.ok?'The live price isn\'t lined up with Kalshi\'s gold price yet, so it can be several dollars off and this call is kept wide. ':'')+(OS&&OS.src==='odds'?'Live price lined up with Kalshi\'s odds over the last 10 minutes. ':'')+(edge!=null&&Math.abs(edge)>.5?(PT&&gsrc==='paxg'?'Kalshi\'s price strongly disagrees with this call, so the live price may be off. ':'Kalshi\'s traders strongly disagree with this call. '):'')+(edge==null?'':`Model minus Kalshi: ${(edge>=0?'+':'')+(edge*100).toFixed(1)} points${Math.abs(edge)<.05?' (in line with the market)':''}`);
   $('proj').textContent=fmt(D.mean);
   $('range').textContent=`${fmt(D.mean+zq(.1)*D.sd,DP0)} – ${fmt(D.mean+zq(.9)*D.sd,DP0)}`;
   const ab=$('avgBox');
@@ -1463,7 +1489,7 @@ const med=a=>{const g=[...a].sort((x,y)=>x-y),n=g.length;return n?(n%2?g[(n-1)/2
 let pgCal=null,pgCalBusy=false,pimp=[],pimpSec=0;
 function pimpOff(){const now=Date.now();pimp=pimp.filter(x=>now-x[0]<600000);return pimp.length>=20?med(pimp.map(x=>x[1])):null}
 function goff(){{const I=pimpOff();if(I!=null)return I}if(pgCal&&pgCal.n>=2&&Date.now()-pgCal.at<1800000)return pgCal.off;const g=gold.filter(x=>Date.now()-x.o<7200000).slice(-8).map(x=>x.d);return g.length?med(g):21}
-function goffState(){if(pimpOff()!=null)return{ok:true,u:1.2,src:'odds'};if(pgCal&&pgCal.n>=2&&Date.now()-pgCal.at<1800000)return{ok:true,u:Math.max(.6,1.5*pgCal.mad)};return gold.filter(x=>Date.now()-x.o<7200000).length>=3?{ok:true,u:1.5}:{ok:false,u:8}}
+function goffState(){if(lastRef&&lastRef.src==='xcl')return{ok:true,u:0,src:'xcl'};if(lastRef&&lastRef.src==='py')return{ok:true,u:.8,src:'py'};if(pimpOff()!=null)return{ok:true,u:1.2,src:'odds'};if(pgCal&&pgCal.n>=2&&Date.now()-pgCal.at<1800000)return{ok:true,u:Math.max(.6,1.5*pgCal.mad)};return gold.filter(x=>Date.now()-x.o<7200000).length>=3?{ok:true,u:1.5}:{ok:false,u:8}}
 async function calibPG(){
  if(pgCalBusy||(pgCal&&Date.now()-pgCal.at<110000))return;pgCalBusy=true;
  try{const now=Date.now(),pts=[];for(const [o,f] of ofp){if(now-o>10800000)continue;if(f.open!=null)pts.push([o,f.open]);if(f.done&&f.close!=null)pts.push([o+W5,f.close])}
@@ -1474,7 +1500,8 @@ async function calibPG(){
   const seen=new Set(),gaps=[];for(const [T,k] of pts.sort((a,b)=>b[0]-a[0])){if(seen.has(T))continue;seen.add(T);const c=at(T);if(c!=null)gaps.push(k-c);if(gaps.length>=12)break}
   if(gaps.length>=2){const off=med(gaps);pgCal={off,mad:med(gaps.map(g=>Math.abs(g-off))),n:gaps.length,at:Date.now()}}}
  finally{pgCalBusy=false}}
-function ref(){const p=paxg();return p!=null?{p:p+goff(),src:'cb',raw:p}:null}
+let lastRef=null;
+function ref(){const X=window.XAUF;X.start();const c=X.fresh('cl'),y=X.fresh('py');if(c)return lastRef={p:c.v,src:'xcl'};if(y)return lastRef={p:y.v,src:'py'};const p=paxg();return lastRef=p!=null?{p:p+goff(),src:'cb',raw:p}:null}
 const samples=[];let lastSec=0; // {t:sec,p,src}
 function tick(){
  const sec=Math.floor(Date.now()/1000);if(sec===lastSec)return;lastSec=sec;
@@ -1586,7 +1613,7 @@ function renderHist(){const o=Math.floor(Date.now()/W5)*W5,s=$('pgstrip');s.text
   const el=document.createElement('i');el.style.background=r.up?'var(--up)':'var(--down)';el.title=`${et(a)}–${et(a+W5)} ET: ${r.up?'Up':'Down'}${r.src==='own'?' (this page\'s own Chainlink average)':''}`;s.appendChild(el)}
  $('pghistStats').textContent=n?`Last ${n} windows: Up ${u}, Down ${n-u}`+(pmN<n?(pmN?' · some from this page\'s own prices':' · from this page\'s own prices (Polymarket results not readable here)'):''):(pmOk===false?'Polymarket results can\'t be read from this browser; this page will fill them in from its own Chainlink averages while it stays open.':'Loading…')}
 function chips(){const c=$('pgchips');c.textContent='';const add=(t,ok)=>{const s=document.createElement('span');s.className='chip '+(ok?'ok':'bad');s.textContent=t;c.appendChild(s)};
- add('Coinbase PAXG',Date.now()-cbT<10000);add('Kraken PAXG',Date.now()-krT<10000);add('Polymarket',pmOk===true)}
+ add('Chainlink gold',!!window.XAUF.fresh('cl'));add('Pyth gold',!!window.XAUF.fresh('py'));add('Coinbase PAXG',Date.now()-cbT<10000);add('Kraken PAXG',Date.now()-krT<10000);add('Polymarket',pmOk===true)}
 const strength=p=>{const e=Math.abs(p-.5);return e<.05?'coin flip':e<.15?'lean':e<.3?'likely':'strong'};
 function setCall(el,p){if(p==null){el.textContent='…';el.className='big flat';return}el.textContent=p>=.5?'UP':'DOWN';el.className='big '+(p>=.5?'up':'down')}
 const srcTxt={pm:'is Polymarket\'s own number',cl:'from Chainlink\'s 60-second average before the open, as this page saw it',own:'is this page\'s estimate: PAX Gold at the open, shifted to Polymarket\'s gold price',candle:'≈ estimated from a 1-minute PAX Gold candle, since the page wasn\'t open when this window started'};
@@ -1600,7 +1627,7 @@ function render(){
  $('pgleft').textContent=`${Math.floor(left/60)}:${String(Math.floor(left%60)).padStart(2,'0')}`;
  $('pglive').textContent=fm(S)+' *';
  const b=$('pgbanner'),msgs=[];
- if(!cbLive())msgs.push('Waiting for a PAX Gold price from Coinbase or Kraken.');
+ if(!cbLive()&&!window.XAUF.fresh('cl')&&!window.XAUF.fresh('py'))msgs.push('Waiting for a PAX Gold price from Coinbase or Kraken.');
  if(pmOk===false&&ofOk===false)msgs.push('Polymarket\'s data can\'t be read from this browser, even through a public relay, so the price to beat is this page\'s estimate (≈), Polymarket prices show blank and results come from this page\'s own prices.');
  else if(pmOk===false)msgs.push('Polymarket\'s odds can\'t be read from this browser, so Polymarket prices show blank.');
  b.style.display=msgs.length?'block':'none';b.textContent=msgs.join(' ');
@@ -1608,7 +1635,7 @@ function render(){
  $('pgq').textContent=m&&m.bid!=null&&m.ask!=null?`${Math.round(m.bid*100)}¢ / ${Math.round(m.ask*100)}¢`:'–';
  $('pgimp').textContent=mid!=null?pct(mid):'–';
  const T=target(o);
- P5.price=S;P5.at=Date.now();P5.open=o;P5.target=T?T.v:null;P5.approx=!!(T&&T.src!=='pm');P5.src=T?{pm:"Polymarket's own price to beat",own:"PAX Gold at the open",candle:'≈ from a 1-minute candle'}[T.src]:'';P5.mid=mid;P5.live=r?'PAX Gold, shifted':'';
+ P5.price=S;P5.at=Date.now();P5.open=o;P5.target=T?T.v:null;P5.approx=!!(T&&T.src!=='pm');P5.src=T?{pm:"Polymarket's own price to beat",own:"PAX Gold at the open",candle:'≈ from a 1-minute candle'}[T.src]:'';P5.mid=mid;P5.live=r?(r.src==='xcl'?'Chainlink gold':r.src==='py'?'Pyth gold':'PAX Gold, shifted'):'';
  $('pgtarget').textContent=T?fm(T.v)+(T.src==='pm'?' ✓':' ≈'):'–';
  $('pgtsrc').textContent=T?'Price to beat '+srcTxt[T.src]+'.'+(T.src==='pm'?(ofVia==='relay'?' It was read through a public relay.':''):(ofOk===false?' Polymarket\'s own number couldn\'t be read, so this is this page\'s estimate.':' Waiting for Polymarket\'s own number.')+gapTxt(T.src)):'Price to beat: waiting for data.';
  const nm=mk.get(o+W5);$('pgnxQ').textContent=nm&&nm.bid!=null&&nm.ask!=null?`${Math.round(nm.bid*100)}¢ / ${Math.round(nm.ask*100)}¢`:'–';
@@ -1620,7 +1647,7 @@ function render(){
  const D=settleDist(close,S),p=cdfUp(T.v,D.mean,D.sd);
  setCall($('pgcall'),p);$('pgprob').textContent=`${pct(p)} chance of Up · ${strength(p)}`;
  const edge=mid!=null?p-mid:null;
- $('pgnote').textContent=(goffState().ok?(goffState().src==='odds'?'Live price lined up with Polymarket\'s odds over the last 10 minutes. ':''):'The live price isn\'t lined up with Polymarket\'s gold price yet, so it can be several dollars off and this call is kept wide. ')+(edge!=null&&Math.abs(edge)>.5?'Polymarket\'s price strongly disagrees with this call, so the live price may be off. ':'')+(edge==null?'':`Model minus Polymarket: ${(edge>=0?'+':'')+(edge*100).toFixed(1)} points${Math.abs(edge)<.05?' (in line with the market)':''}`);
+ $('pgnote').textContent=(lastRef&&lastRef.src==='xcl'?'Live price is Chainlink\'s gold price, the one Polymarket settles on. ':lastRef&&lastRef.src==='py'?'Live price is Pyth\'s gold price from Polymarket\'s own feed. Polymarket settles on Chainlink\'s gold price, which usually sits within a dollar of it. ':'')+(goffState().ok?(goffState().src==='odds'?'Live price lined up with Polymarket\'s odds over the last 10 minutes. ':''):'The live price isn\'t lined up with Polymarket\'s gold price yet, so it can be several dollars off and this call is kept wide. ')+(edge!=null&&Math.abs(edge)>.5?(lastRef&&lastRef.src!=='cb'?'Polymarket\'s traders strongly disagree with this call. ':'Polymarket\'s price strongly disagrees with this call, so the live price may be off. '):'')+(edge==null?'':`Model minus Polymarket: ${(edge>=0?'+':'')+(edge*100).toFixed(1)} points${Math.abs(edge)<.05?' (in line with the market)':''}`);
  $('pgproj').textContent=fm(D.mean);$('pgrange').textContent=`${fm(D.mean+zq(.1)*D.sd,0)} – ${fm(D.mean+zq(.9)*D.sd,0)}`;
  const ab=$('pgavgBox');if(false){ab.style.display='block';$('pgavgText').textContent=`Settle averaging: ${D.locked} of 60 seconds captured · running average ${fm(D.obsAvg)}`;$('pgavgBar').style.width=(D.locked/60*100)+'%'}else ab.style.display='none';
  checkpoint(o,left,p,mid);
