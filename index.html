@@ -521,7 +521,28 @@ function rawProxy(){
 
 /* ---------- basis (proxy vs Kalshi) ---------- */
 let basis=store.get(PFX+'basis',[]); // {ts, kind, kalshi, proxy}
-function offset(){const g=basis.slice(-8).map(b=>b.kalshi-b.proxy).sort((a,b)=>a-b);if(!g.length)return CFG.off0||0;const n=g.length;return n%2?g[(n-1)/2]:(g[n/2-1]+g[n/2])/2}
+const med=a=>{const g=[...a].sort((x,y)=>x-y),n=g.length;return n?(n%2?g[(n-1)/2]:(g[n/2-1]+g[n/2])/2):null};
+let calib=null; // gold: {off,mad,n,at}
+function offset(){
+  if(PT){if(calib&&calib.n>=2&&Date.now()-calib.at<1800000)return calib.off;
+    const g=basis.filter(b=>Date.now()-b.ts<7200000).slice(-8).map(b=>b.kalshi-b.proxy);return g.length?med(g):(CFG.off0||0)}
+  const g=basis.slice(-8).map(b=>b.kalshi-b.proxy);return g.length?med(g):(CFG.off0||0)}
+function offState(){if(!PT)return null;if(calib&&calib.n>=2&&Date.now()-calib.at<1800000)return{ok:true,u:Math.max(.6,1.5*calib.mad),n:calib.n};
+  const g=basis.filter(b=>Date.now()-b.ts<7200000);return g.length>=3?{ok:true,u:1.5,n:g.length}:{ok:false,u:8,n:g.length}}
+let calBusy=false;
+async function calibGold(){
+  if(!PT||calBusy||(calib&&Date.now()-calib.at<110000))return;calBusy=true;
+  try{
+    const pts=[];for(const m of hist.slice(-12))if(m.exp&&Date.now()-m.close<10800000)pts.push([m.close,m.exp]);
+    if(cur&&cur.strike&&/^KX/.test(cur.ticker))pts.push([cur.open,cur.strike]);
+    if(!pts.length)return;
+    const cl=new Map();
+    try{const r=await fetch(`https://api.exchange.coinbase.com/products/${CFG.cb}/candles?granularity=60`,{cache:'no-store'});const j=await r.json();if(Array.isArray(j))for(const x of j)cl.set(+x[0],[+x[4]])}catch(e){}
+    try{const r=await fetch(`https://api.kraken.com/0/public/OHLC?pair=${CFG.krRest}&interval=1&since=${Math.floor(Date.now()/1000)-12000}`,{cache:'no-store'});const j=await r.json();const k=Object.keys(j.result||{}).find(x=>x!=='last');if(k)for(const x of j.result[k]){const t=+x[0],v=cl.get(t)||[];v.push(+x[4]);cl.set(t,v)}}catch(e){}
+    const at=T=>{for(let back=60;back<=240;back+=60){const v=cl.get(T/1000-back);if(v&&v.length)return v.reduce((a,b)=>a+b,0)/v.length}return null};
+    const gaps=[];for(const [T,k] of pts){const c=at(T);if(c!=null)gaps.push(k-c)}
+    if(gaps.length>=2){const off=med(gaps),mad=med(gaps.map(g=>Math.abs(g-off)));calib={off,mad,n:gaps.length,at:Date.now()}}
+  }finally{calBusy=false}}
 
 /* ---------- 1-second samples ---------- */
 const samples=[]; // {t (sec), raw}
@@ -598,7 +619,7 @@ async function pollHist(){
   hist=j.markets.map(norm).filter(m=>m.exp&&m.strike).sort((a,b)=>a.close-b.close);
   let v=null;for(const m of hist){const r=Math.log(m.exp/m.strike);v=v==null?r*r:.94*v+.06*r*r}
   if(v)sig2Hist=v/900;
-  checkBasis();scoreSettled();renderHist();
+  checkBasis();scoreSettled();renderHist();calibGold();
 }
 /* compare proxy averages with Kalshi numbers */
 function checkBasis(){
@@ -702,11 +723,11 @@ function render(){selfTargets();if(kalshiOk===false)backfill();
   $('kimp').textContent=mid!=null?pct(mid):'–';
   if(S==null||cur.strike==null){$('prob').textContent=S==null?'Waiting for exchange prices':(kalshiOk===false?`Target captured at the next window start (${et(cur.close)} ET)`:'Waiting for Kalshi target');setCall($('call'),null);drawChart(null);return}
   const d=S-cur.strike;$('diff').textContent=(d>=0?'+':'−')+fmt(Math.abs(d));$('diff').className=d>=0?'up':'down';
-  const D=settleDist(cur.close,S),p=cdfUp(cur.strike,D.mean,D.sd);
+  const D=settleDist(cur.close,S),OS=offState();if(OS)D.sd=Math.sqrt(D.sd*D.sd+OS.u*OS.u);const p=cdfUp(cur.strike,D.mean,D.sd);
   setCall($('call'),p);
   $('prob').textContent=`${pct(p)} chance of Up · ${strength(p)}`;
   const edge=mid!=null?p-mid:null;
-  $('callNote').textContent=edge==null?'':`Model minus Kalshi: ${(edge>=0?'+':'')+(edge*100).toFixed(1)} points${Math.abs(edge)<.05?' (in line with the market)':''}`;
+  $('callNote').textContent=(OS&&!OS.ok?'The live price isn\'t lined up with Kalshi\'s gold price yet, so it can be several dollars off and this call is kept wide. ':'')+(edge!=null&&Math.abs(edge)>.5?'Kalshi\'s price strongly disagrees with this call, so the live price may be off. ':'')+(edge==null?'':`Model minus Kalshi: ${(edge>=0?'+':'')+(edge*100).toFixed(1)} points${Math.abs(edge)<.05?' (in line with the market)':''}`);
   $('proj').textContent=fmt(D.mean);
   $('range').textContent=`${fmt(D.mean+zq(.1)*D.sd,DP0)} – ${fmt(D.mean+zq(.9)*D.sd,DP0)}`;
   const ab=$('avgBox');
@@ -756,7 +777,7 @@ new ResizeObserver(()=>render()).observe($('chart'));
 setInterval(render,250);
 pollLive();pollHist();
 setInterval(pollLive,2000);
-setInterval(()=>{pollHist()},30000);
+setInterval(()=>{pollHist()},30000);setInterval(()=>{calibGold()},120000);
 // refresh history right after each close so the settle shows quickly
 setInterval(()=>{if(cur&&Date.now()>cur.close+5000&&Date.now()<cur.close+40000)pollHist()},5000);
 renderScore();
@@ -1433,7 +1454,20 @@ function connectKR(){
 const clLive=()=>false,cbLive=()=>(Date.now()-cbT<10000&&cbPx>0)||(Date.now()-krT<10000&&krPx>0);
 function paxg(){const v=[];if(Date.now()-cbT<10000&&cbPx>0)v.push(cbPx);if(Date.now()-krT<10000&&krPx>0)v.push(krPx);return v.length?v.reduce((a,b)=>a+b,0)/v.length:null}
 let gold=store.get('pg_basis',[]); // {o, d: official - paxg}
-function goff(){const g=gold.slice(-8).map(x=>x.d).sort((a,b)=>a-b);if(!g.length)return 21;const n=g.length;return n%2?g[(n-1)/2]:(g[n/2-1]+g[n/2])/2}
+const med=a=>{const g=[...a].sort((x,y)=>x-y),n=g.length;return n?(n%2?g[(n-1)/2]:(g[n/2-1]+g[n/2])/2):null};
+let pgCal=null,pgCalBusy=false;
+function goff(){if(pgCal&&pgCal.n>=2&&Date.now()-pgCal.at<1800000)return pgCal.off;const g=gold.filter(x=>Date.now()-x.o<7200000).slice(-8).map(x=>x.d);return g.length?med(g):21}
+function goffState(){if(pgCal&&pgCal.n>=2&&Date.now()-pgCal.at<1800000)return{ok:true,u:Math.max(.6,1.5*pgCal.mad)};return gold.filter(x=>Date.now()-x.o<7200000).length>=3?{ok:true,u:1.5}:{ok:false,u:8}}
+async function calibPG(){
+ if(pgCalBusy||(pgCal&&Date.now()-pgCal.at<110000))return;pgCalBusy=true;
+ try{const now=Date.now(),pts=[];for(const [o,f] of ofp){if(now-o>10800000)continue;if(f.open!=null)pts.push([o,f.open]);if(f.done&&f.close!=null)pts.push([o+W5,f.close])}
+  if(!pts.length)return;const cl=new Map();
+  try{const r=await fetch('https://api.exchange.coinbase.com/products/PAXG-USD/candles?granularity=60',{cache:'no-store'});const j=await r.json();if(Array.isArray(j))for(const x of j)cl.set(+x[0],[+x[4]])}catch(e){}
+  try{const r=await fetch(`https://api.kraken.com/0/public/OHLC?pair=PAXGUSD&interval=1&since=${Math.floor(now/1000)-12000}`,{cache:'no-store'});const j=await r.json();const k=Object.keys(j.result||{}).find(x=>x!=='last');if(k)for(const x of j.result[k]){const t=+x[0],v=cl.get(t)||[];v.push(+x[4]);cl.set(t,v)}}catch(e){}
+  const at=T=>{for(let b=60;b<=240;b+=60){const v=cl.get(T/1000-b);if(v&&v.length)return v.reduce((a,c)=>a+c,0)/v.length}return null};
+  const seen=new Set(),gaps=[];for(const [T,k] of pts.sort((a,b)=>b[0]-a[0])){if(seen.has(T))continue;seen.add(T);const c=at(T);if(c!=null)gaps.push(k-c);if(gaps.length>=12)break}
+  if(gaps.length>=2){const off=med(gaps);pgCal={off,mad:med(gaps.map(g=>Math.abs(g-off))),n:gaps.length,at:Date.now()}}}
+ finally{pgCalBusy=false}}
 function ref(){const p=paxg();return p!=null?{p:p+goff(),src:'cb',raw:p}:null}
 const samples=[];let lastSec=0; // {t:sec,p,src}
 function tick(){
@@ -1498,7 +1532,7 @@ function sig2(){
  const now=lastSec,s=samples.filter(x=>x.t>now-1800);let live=null;
  if(s.length>=300){let sum=0,n=0;for(let i=10;i<s.length;i+=10){const dt=s[i].t-s[i-10].t;if(dt>0&&dt<30){const r=Math.log(s[i].p/s[i-10].p);sum+=r*r/dt;n++}}if(n>20)live=sum/n}
  if(live&&candleVar)return .5*live+.5*candleVar;return live||candleVar||Math.pow(.0012,2)/900}
-function settleDist(close,S){const v=sig2()*S*S,tau=Math.max(0,(close-Date.now())/1000);return{mean:S,sd:Math.sqrt(v*tau),locked:0,obsAvg:S}}
+function settleDist(close,S){const v=sig2()*S*S,tau=Math.max(0,(close-Date.now())/1000),u=goffState().u;return{mean:S,sd:Math.sqrt(v*tau+u*u),locked:0,obsAvg:S}}
 
 /* Polymarket market data (Gamma API); may be blocked in some browsers */
 let pmOk=null;const mk=new Map(); // open -> {bid,ask,up,closed,res}
@@ -1517,7 +1551,7 @@ async function gm(o){
  catch(e){if(pmOk!==true)pmOk=false}}
 let histFilled=false;
 let pmN=0;async function pollPM(){const o=Math.floor(Date.now()/W5)*W5;if((pmN++)%2)return;await gm(o);if(Date.now()-o>W5-90000)gm(o+W5)}
-async function fillHist(){if(histFilled)return;histFilled=true;const o=Math.floor(Date.now()/W5)*W5;for(let i=1;i<=24;i++){const f=ofp.get(o-i*W5);if(pmOk===false)break;if(!(f&&f.done)&&mk.get(o-i*W5)?.missing!==true)await gm(o-i*W5)}}
+async function fillHist(){if(histFilled)return;histFilled=true;const o=Math.floor(Date.now()/W5)*W5;for(let i=1;i<=24;i++){const f=ofp.get(o-i*W5);if(pmOk===false)break;if(!(f&&f.done)&&mk.get(o-i*W5)?.missing!==true)await gm(o-i*W5)}calibPG()}
 async function pollRes(){const o=Math.floor(Date.now()/W5)*W5;for(let i=1;i<=4;i++){const a=o-i*W5,f=ofp.get(a),x=mk.get(a);if(x&&x.missing)continue;if(!(f&&f.done)&&(!x||x.res==null))await gm(a)}}
 
 /* own results: computed from this page's prices */
@@ -1579,7 +1613,7 @@ function render(){
  const D=settleDist(close,S),p=cdfUp(T.v,D.mean,D.sd);
  setCall($('pgcall'),p);$('pgprob').textContent=`${pct(p)} chance of Up · ${strength(p)}`;
  const edge=mid!=null?p-mid:null;
- $('pgnote').textContent=edge==null?'':`Model minus Polymarket: ${(edge>=0?'+':'')+(edge*100).toFixed(1)} points${Math.abs(edge)<.05?' (in line with the market)':''}`;
+ $('pgnote').textContent=(goffState().ok?'':'The live price isn\'t lined up with Polymarket\'s gold price yet, so it can be several dollars off and this call is kept wide. ')+(edge!=null&&Math.abs(edge)>.5?'Polymarket\'s price strongly disagrees with this call, so the live price may be off. ':'')+(edge==null?'':`Model minus Polymarket: ${(edge>=0?'+':'')+(edge*100).toFixed(1)} points${Math.abs(edge)<.05?' (in line with the market)':''}`);
  $('pgproj').textContent=fm(D.mean);$('pgrange').textContent=`${fm(D.mean+zq(.1)*D.sd,0)} – ${fm(D.mean+zq(.9)*D.sd,0)}`;
  const ab=$('pgavgBox');if(false){ab.style.display='block';$('pgavgText').textContent=`Settle averaging: ${D.locked} of 60 seconds captured · running average ${fm(D.obsAvg)}`;$('pgavgBar').style.width=(D.locked/60*100)+'%'}else ab.style.display='none';
  checkpoint(o,left,p,mid);
@@ -1614,7 +1648,7 @@ const P5=window.PG={price:null,at:0,target:null,open:null,src:'',approx:false,mi
  settled(c){const f=ofp.get(c-W5);if(f&&f.done)return f.close;const x=own[c-W5];return x?x.e:null},
  strikeAt(o){const f=ofp.get(o);if(f&&f.open!=null)return f.open;const x=own[o];return x?x.t:(tg.get(o)?tg.get(o).v:null)},
  result(o){const r=result(o);return r&&r.src==='pm'?r.up:null}};
-connectCB();connectKR();loadVol();renderScore();
+connectCB();connectKR();loadVol();renderScore();setInterval(calibPG,120000);setTimeout(calibPG,8000);
 if(window.__monPane)window.__monPane({K:P5,sfx:'mg',cfg:{dp:2,dp0:1,cb:'PAXG-USD',krRest:'PAXGUSD',bs:'paxgusd'},ws:900,word:'Polymarket',logAt:1.5,store:'mongcalls',span:5400});
 setInterval(render,250);setInterval(()=>{pollPM();scoreLog();scoreNx()},4000);setInterval(pollRes,20000);setInterval(loadVol,300000);
 pollPM().then(fillHist);addEventListener('resize',render);
