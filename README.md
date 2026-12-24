@@ -14,3 +14,8 @@ Price to beat: the 5-minute tab reads Polymarket's own open and close prices per
 
 
 Gold (KXGOLD15M): settles on the close of the 1-minute Pyth GOLD candle at the window end vs the one at the window start (no 60-second average). Pyth's feed needs an API key, so the live price is PAX Gold (PAXG) from Coinbase, Kraken, Bitstamp and Gemini, shifted by the gap measured against Kalshi (about $21 below gold on Dec 23, 2026). Kalshi gold runs Sunday evening to Friday with a daily break 5:00 to 6:15 PM ET.
+
+
+## 15 min Polymarket gold tab
+
+Tracks Polymarket's Gold Up or Down 15m markets (xau-updown-15m-<start>). Each window settles Up if gold's price on Chainlink's XAU/USD data stream at the end is at or above the price at the start (no averaging). The price to beat and final price come from Polymarket's market data (Gamma eventMetadata). Chainlink's gold stream isn't readable from the page, so the live price is PAX Gold from Coinbase and Kraken, shifted to Polymarket's numbers. Markets run Sunday evening to Friday with a daily break 5:00 to 6:15 PM ET. Read-only.
