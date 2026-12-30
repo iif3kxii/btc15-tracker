@@ -309,11 +309,24 @@ function updateHeader() {
 setInterval(() => { if (!hovering) legend(null); }, 1000);
 
 /* ---------- fetching ---------- */
-async function getJSON(url, ms = 12000) {
+async function getOnce(url, ms) {
   const c = new AbortController(); const tm = setTimeout(() => c.abort(), ms);
   try { const r = await fetch(url, {signal: c.signal, cache: 'no-store'}); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
   finally { clearTimeout(tm); }
 }
+/* if the browser can't read the exchange directly, fall back to public relays (third-party) */
+const RELAYS = [u => u, u => 'https://corsproxy.io/?url=' + encodeURIComponent(u), u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u), u => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u)];
+let via = 0;
+async function getJSON(url, ms = 12000) {
+  let err;
+  for (let k = 0; k < RELAYS.length; k++) {
+    const i = (via + k) % RELAYS.length;
+    try { const j = await getOnce(RELAYS[i](url), i ? ms + 6000 : ms); if (i !== via) { via = i; showVia(); } return j; }
+    catch (e) { err = e; if (e.message && e.message.startsWith('HTTP 4') && i === 0 && !/HTTP 40[38]|HTTP 429/.test(e.message)) throw e; }
+  }
+  throw err;
+}
+function showVia() { $('fSrc').textContent = (st.src === 'cb' ? 'Data: Coinbase' : 'Data: Kraken') + (via ? ' (history through a public relay)' : '') + ' · live trades'; }
 /* base granularity each source can serve for a timeframe */
 function baseGran(s) {
   if (st.src === 'cb') { for (const g of [86400, 21600, 3600, 900, 300, 60]) if (s % g === 0) return g; return 60; }
@@ -346,8 +359,9 @@ function mergeRaw(into, add) {
   return [...m.values()].sort((a, b) => a.t - b.t);
 }
 let raw = []; // base-granularity candles
+let liveOnly = false; // history failed; candles come from live trades only
 async function loadInitial() {
-  const my = ++gen; noOlder = false; loadingOlder = false; raw = []; bars = []; lastTradePx = null; lastTradeT = 0;
+  const my = ++gen; noOlder = false; loadingOlder = false; liveOnly = false; raw = []; bars = []; lastTradePx = null; lastTradeT = 0;
   calcShift(); showMsg('Loading ' + st.sym + ' ' + st.tf + '…');
   const s = tfSec(), g = baseGran(s);
   try {
@@ -370,10 +384,32 @@ async function loadInitial() {
     connect();
   } catch (e) {
     if (my !== gen) return;
-    showMsg(`Couldn't load candles from ${st.src === 'cb' ? 'Coinbase' : 'Kraken'} (${e.message}). Retrying… you can also switch the source.`);
-    setConn('bad', 'no data');
-    setTimeout(() => { if (my === gen) loadInitial(); }, 5000);
+    if (bars.length) { showMsg(''); connect(); return; }
+    showMsg(`Couldn't load past candles from ${st.src === 'cb' ? 'Coinbase' : 'Kraken'} (${e.message}). Building candles from live trades and retrying… you can also switch the source.`);
+    liveOnly = true; setConn('warn', 'live only'); connect(); retryHistory(my, 10000);
   }
+}
+async function fetchRecent() {
+  const s = tfSec(), g = baseGran(s);
+  if (st.src === 'kr') return krCandles(g);
+  let out = [], end = Math.floor(Date.now() / 1000) + g;
+  for (let k = 0; k < 2; k++) { const part = await cbCandles(g, end); if (!part.length) break; out = mergeRaw(out, part); end = part[0].t; }
+  return out;
+}
+/* history failed at first: keep the live-built candles and keep trying to add the past behind them */
+function retryHistory(my, wait) {
+  setTimeout(async () => {
+    if (my !== gen || !liveOnly) return;
+    try {
+      const part = await fetchRecent(); if (my !== gen) return;
+      if (!part.length) throw new Error('empty');
+      raw = part; const s = tfSec(); const hist = aggregate(raw, s);
+      for (const x of bars) { const i = hist.findIndex(h => h.t === x.t);
+        if (i >= 0) { const h = hist[i]; h.h = Math.max(h.h, x.h); h.l = Math.min(h.l, x.l); h.c = x.c; h.v = Math.max(h.v, x.v); }
+        else if (!hist.length || x.t > hist[hist.length - 1].t) hist.push(x); }
+      bars = hist; liveOnly = false; noOlder = st.src === 'kr'; showMsg(''); schedule(true); chart.timeScale().scrollToRealTime();
+    } catch (e) { if (my === gen) retryHistory(my, Math.min(wait * 2, 60000)); }
+  }, wait);
 }
 async function loadOlder() {
   if (loadingOlder || noOlder || st.src !== 'cb' || !raw.length) return;
@@ -435,7 +471,7 @@ let lastTradeT = 0;
 function onTrade(t, px, size) {
   const s = tfSec(), b = bucket(t, s);
   if (t >= lastTradeT) { lastTradeT = t; lastTradePx = px; }
-  if (!bars.length) return;
+  if (!bars.length) { if (liveOnly && size > 0) { bars.push({t: b, o: px, h: px, l: px, c: px, v: size}); schedule(true); } else updateHeader(); return; }
   const last = bars[bars.length - 1];
   if (b < last.t) { // late trade for an older bar
     const i = findBar(b); if (i >= 0) { const x = bars[i]; x.h = Math.max(x.h, px); x.l = Math.min(x.l, px); x.v += size; } return; }
@@ -484,7 +520,7 @@ $('tzSel').value = st.tz; $('tzSel').onchange = e => { st.tz = e.target.value; s
 $('symSel').value = st.sym; $('symSel').onchange = e => { st.sym = e.target.value; store('sym', st.sym); reload(); };
 function reload() {
   disconnect(); day = null; $('hChg').textContent = ''; $('hRange').textContent = ''; $('hPx').textContent = '–';
-  $('fSrc').textContent = st.src === 'cb' ? 'Data: Coinbase (live trades)' : 'Data: Kraken (live trades; about 720 candles of history)';
+  showVia();
   setConn('', 'connecting');
   buildMain(); buildIndicators(); loadInitial(); loadStats();
 }
