@@ -34,6 +34,18 @@ header a{color:var(--mute);text-decoration:none;border:1px solid var(--line);bor
 #legend .ind span{margin-right:10px}
 #live{position:absolute;right:70px;bottom:40px;z-index:4;display:none;background:#2a3240;color:var(--txt);border:1px solid var(--line);border-radius:16px;padding:6px 12px;font:inherit;font-weight:700;cursor:pointer}
 #msg{position:absolute;left:50%;top:45%;transform:translate(-50%,-50%);z-index:5;color:var(--mute);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;display:none;max-width:90%;text-align:center}
+#explain{border-top:1px solid var(--line);padding:7px 10px;font-size:12.5px;line-height:1.45;max-height:34vh;overflow:auto}
+#explain .h{font-weight:800}
+#explain .k{color:var(--mute)}
+#explain .lean0{color:var(--mute)}
+#explain .tag{display:inline-block;border-radius:5px;padding:0 5px;font-weight:800;margin-right:4px}
+#guide{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.6);display:none;align-items:flex-start;justify-content:center;padding:4vh 10px;overflow:auto}
+#guide .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;max-width:760px;width:100%;padding:14px 16px;font-size:13px;line-height:1.45}
+#guide h2{font-size:16px;margin:0 0 6px}
+#guide table{width:100%;border-collapse:collapse;margin-top:8px}
+#guide td,#guide th{border-top:1px solid var(--line);padding:6px 4px;vertical-align:top;text-align:left}
+#guide th{color:var(--mute);font-weight:600;font-size:12px}
+#guide .close{float:right;background:#2a3240;color:var(--txt);border:0;border-radius:8px;padding:5px 10px;font:inherit;font-weight:700;cursor:pointer}
 footer{color:var(--mute);font-size:11px;padding:4px 10px;border-top:1px solid var(--line);display:flex;gap:10px;flex-wrap:wrap}
 footer a{color:var(--mute)}
 </style>
@@ -64,6 +76,9 @@ footer a{color:var(--mute)}
   <button data-ind="rsi">RSI 14</button>
   <button data-ind="k15">15-min windows</button>
   <span class="sep"></span>
+  <button id="patBtn" type="button">Patterns</button>
+  <button id="guideBtn" type="button">Candle guide</button>
+  <span class="sep"></span>
   <select id="srcSel" aria-label="Data source"><option value="cb">Coinbase</option><option value="kr">Kraken</option></select>
   <select id="tzSel" aria-label="Time zone"><option value="local">Local time</option><option value="utc">UTC</option></select>
 </div>
@@ -73,8 +88,12 @@ footer a{color:var(--mute)}
   <button id="live" type="button">Go to live ›</button>
   <div id="msg"></div>
 </div>
+<div id="explain"></div>
+<div id="guide"><div class="box"><button class="close" type="button" id="guideClose">Close</button><div id="guideBody"></div></div></div>
 <footer><span id="fSrc">Coinbase</span><span id="fNote">Drag to scroll, pinch or wheel to zoom, drag the price axis to stretch.</span><span class="sp" style="flex:1"></span><span>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span></footer>
 <script src="lib/lightweight-charts.standalone.production.js"></script>
+<script src="lib/patterns.js"></script>
+<script src="lib/pattern-stats.js"></script>
 <script>
 (function(){
 'use strict';
@@ -102,8 +121,10 @@ const st = {
   type: store('type') || 'candles',
   src: store('src') || 'cb',
   tz: store('tz') || 'local',
-  ind: new Set(JSON.parse(store('ind') || '["vol","ema9","ema21"]'))
+  ind: new Set(JSON.parse(store('ind') || '["vol","ema9","ema21"]')),
+  pat: store('pat') !== '0'
 };
+const CP = window.CandlePatterns, CS = window.CandleStats || {};
 if (!SYMS[st.sym]) st.sym = 'BTC';
 if (!TFS.some(t => t.k === st.tf)) st.tf = '1m';
 
@@ -154,7 +175,9 @@ function buildMain() {
   else if (T === 'bars') main = chart.addSeries(LW.BarSeries, {upColor: UP, downColor: DN, thinBars: false, priceFormat: pf});
   else if (T === 'hollow') main = chart.addSeries(LW.CandlestickSeries, {upColor: 'rgba(0,0,0,0)', downColor: DN, borderUpColor: UP, borderDownColor: DN, wickUpColor: UP, wickDownColor: DN, priceFormat: pf});
   else main = chart.addSeries(LW.CandlestickSeries, {upColor: UP, downColor: DN, borderVisible: false, wickUpColor: UP, wickDownColor: DN, priceFormat: pf});
+  marks = LW.createSeriesMarkers ? LW.createSeriesMarkers(main, []) : null;
 }
+let marks = null, patAt = [];
 
 const IND = {
   ema9: {c: '#f0b90b', n: 'EMA 9'}, ema21: {c: '#c77dff', n: 'EMA 21'},
@@ -251,14 +274,98 @@ function render(full) {
     if (r) rsi.update(lineData(r, n));
     if (win) { const brk = n > 0 && bucket(bars[n].t, 900) !== bucket(bars[n - 1].t, 900); winSeries.update(brk ? {time: disp(bars[n].t)} : {time: disp(bars[n].t), value: win[n]}); }
   }
+  if (full) drawPatterns();
   lastLen = bars.length; lastFirst = bars[0].t;
-  updateHeader(); if (!hovering) legend(null);
+  updateHeader(); if (!hovering) { legend(null); explain(null); }
 }
 function schedule(full) {
   if (full) pendingFull = true;
   if (raf) return;
   raf = requestAnimationFrame(() => { raf = 0; const f = pendingFull || bars.length !== lastLen || (bars.length && bars[0].t !== lastFirst); pendingFull = false; render(f); });
 }
+
+/* ---------- candle patterns: what each candle means, and what really followed ---------- */
+const pct = x => (x * 100).toFixed(1) + '%';
+function verdict(key) {
+  const T = CS[st.tf], P = CP.P[key]; if (!T || !P) return null;
+  const a = T.p[key];
+  if (!a || a[0] < 30) return {lean: 0, few: true, n: a ? a[0] : 0, text: `Too few past cases on ${st.tf} candles to measure (${a ? a[0] : 0}).`};
+  const [n, hit, nA, hitA, nB, hitB, up] = a;
+  if (P.dir === 0) {
+    const r = up / n;
+    return {lean: 0, n, rate: r, base: T.up, text: `After one, the next ${st.tf} candle closed higher ${pct(r)} of the time (${n.toLocaleString()} cases), vs ${pct(T.up)} for any candle.`};
+  }
+  const base = P.dir > 0 ? T.up : T.down, r = hit / n, rA = hitA / Math.max(1, nA), rB = hitB / Math.max(1, nB);
+  const z = (r - base) / Math.sqrt(base * (1 - base) / n), d = r - base, sg = Math.sign(d);
+  const held = Math.abs(d) >= 0.02 && Math.abs(z) >= 2 && nA >= 20 && nB >= 20 && Math.sign(rA - base) === sg && Math.sign(rB - base) === sg;
+  const lean = held ? sg : 0;
+  const way = P.dir > 0 ? 'closed higher' : 'closed lower';
+  let text = `The next ${st.tf} candle ${way} ${pct(r)} of the time (${n.toLocaleString()} cases), vs ${pct(base)} for any candle. `;
+  text += lean > 0 ? 'A small lean that held in both halves of the data, not a sure thing.' : lean < 0 ? 'It actually went the other way more often, in both halves of the data.' : 'That is about a coin flip.';
+  return {lean, n, rate: r, base, text};
+}
+let patMode = st.pat ? (store('patMode') || 'all') : 'off';
+function drawPatterns() {
+  patAt = new Array(bars.length).fill(null);
+  for (let i = 0; i < bars.length - 1; i++) patAt[i] = CP.detect(bars, i);
+  if (!marks) return;
+  const m = [];
+  if (patMode !== 'off') for (let i = 0; i < bars.length - 1; i++) {
+    const k = patAt[i]; if (!k) continue; const P = CP.P[k]; if (P.dir === 0) continue;
+    const v = verdict(k), lean = v ? v.lean : 0;
+    if (patMode === 'held' && !lean) continue;
+    if (!lean && (k === 'bull_marubozu' || k === 'bear_marubozu')) continue; // plain big candles: explained on tap, not marked
+    const real = lean ? P.dir * lean : 0; // direction that actually followed more often
+    m.push({time: disp(bars[i].t), position: P.dir > 0 ? 'belowBar' : 'aboveBar', shape: P.dir > 0 ? 'arrowUp' : 'arrowDown',
+      color: real > 0 ? UP : real < 0 ? DN : '#6b7685', text: P.code, size: 0.6});
+  }
+  marks.setMarkers(m);
+}
+function explain(i) {
+  const box = $('explain'); if (!bars.length) { box.innerHTML = ''; return; }
+  const live = i == null || i === bars.length - 1; if (i == null) i = bars.length - 1;
+  const x = bars[i]; if (!x) return;
+  const other = st.sym !== 'BTC' ? ` <span class="k">(measured on BTC, not ${st.sym})</span>` : '';
+  let h = '';
+  if (live) {
+    const r = CP.read(x), k = CP.detect(bars, i);
+    const col = r.side > 0 ? UP : r.side < 0 ? DN : 'var(--mute)';
+    h += `<div><span class="h">Forming now</span> <span class="k">· ${st.tf} candle · closes in ${countdown()}</span></div>`;
+    h += `<div style="color:${col}">${r.text}${r.notes && r.notes.length ? ' Note: ' + r.notes.join(', ') + '.' : ''}</div>`;
+    if (k) { const P = CP.P[k], v = verdict(k);
+      h += `<div><span class="h">If it closed now: ${P.name}.</span> ${P.meaning}</div>`;
+      if (v) h += `<div class="${v.lean ? '' : 'lean0'}">${v.text}${other}</div>`;
+      h += `<div class="k">A forming candle can still change shape before it closes.</div>`; }
+    else h += `<div class="k">No named pattern if it closed now. Tap or hover a past candle to see what it was.</div>`;
+  } else {
+    const k = patAt[i];
+    const d = new Date(disp(x.t) * 1000), when = d.toISOString().slice(5, 16).replace('T', ' ');
+    if (k) { const P = CP.P[k], v = verdict(k);
+      h += `<div><span class="h">${P.name}</span> <span class="k">· ${when}${shift ? '' : ' UTC'}</span></div><div>${P.meaning}</div>`;
+      if (v) h += `<div class="${v.lean ? '' : 'lean0'}">${v.text}${other}</div>`;
+      const nx = bars[i + 1]; if (nx && nx.c !== x.c && P.dir) h += `<div class="k">This time the next candle ${nx.c > x.c ? 'closed higher' : 'closed lower'}.</div>`; }
+    else { const r = CP.read(x); h += `<div><span class="h">No named pattern</span> <span class="k">· ${when}</span></div><div>${r.text.replace(' so far', '').replace('price is', 'it closed')}</div>`; }
+  }
+  box.innerHTML = h;
+}
+function drawGuide() {
+  const T = CS[st.tf];
+  let h = `<h2>Candle guide · ${st.tf} candles</h2>`;
+  h += `<div>Each pattern below shows what traders usually read into it, and how often the next candle really went that way on Bitcoin. The counts come from Binance BTC/USDT minute data${T ? `, ${T.from} to ${T.to}, built into ${st.tf} candles (${T.n.toLocaleString()} candles; any candle closed higher ${pct(T.up)} of the time)` : ''}. "Both halves" means the same lean showed up before and after ${T ? T.split : 'the midpoint'}.</div>`;
+  h += `<div style="margin-top:6px" class="k">Grey arrows on the chart are patterns that turned out to be a coin flip on this timeframe (dojis, spinning tops and plain big candles get no arrow, but you can tap them). Green or red arrows show the way the next candle actually went more often. With this many patterns and timeframes, a few look special by luck; past rates are not a promise.</div>`;
+  h += `<table><tr><th>Pattern</th><th>Usual reading</th><th>What really followed</th></tr>`;
+  for (const k of CP.ORDER) { const P = CP.P[k], v = verdict(k);
+    const tag = P.dir > 0 ? `<span class="tag" style="background:rgba(38,166,154,.2);color:${UP}">${P.code} ▲</span>` : P.dir < 0 ? `<span class="tag" style="background:rgba(239,83,80,.2);color:${DN}">${P.code} ▼</span>` : `<span class="tag" style="background:#2a3240">${P.code}</span>`;
+    h += `<tr><td>${tag}<b>${P.name}</b></td><td>${P.meaning}</td><td>${v ? v.text : 'Not measured.'}</td></tr>`; }
+  h += `</table>`;
+  $('guideBody').innerHTML = h;
+}
+$('guideBtn').onclick = () => { drawGuide(); $('guide').style.display = 'flex'; };
+$('guideClose').onclick = () => { $('guide').style.display = 'none'; };
+$('guide').onclick = e => { if (e.target.id === 'guide') $('guide').style.display = 'none'; };
+function drawPatBtn() { const b = $('patBtn'); b.textContent = patMode === 'all' ? 'Patterns: all' : patMode === 'held' ? 'Patterns: held up' : 'Patterns: off'; b.classList.toggle('on', patMode !== 'off'); }
+$('patBtn').onclick = () => { patMode = patMode === 'all' ? 'held' : patMode === 'held' ? 'off' : 'all'; store('patMode', patMode); store('pat', patMode === 'off' ? '0' : '1'); drawPatBtn(); drawPatterns(); };
+drawPatBtn();
 
 /* ---------- legend / header ---------- */
 let hovering = false;
@@ -293,7 +400,7 @@ function findBar(t) { let lo = 0, hi = bars.length - 1; while (lo <= hi) { const
 function countdown() { const s = tfSec(), now = Date.now() / 1000, last = bars[bars.length - 1]; if (!last) return ''; const end = bucket(now, s) + s;
   let left = Math.max(0, Math.round(end - now)); const d = Math.floor(left / 86400); left %= 86400; const h = Math.floor(left / 3600), m = Math.floor(left % 3600 / 60), sec = left % 60;
   return d ? `${d}d ${h}h` : h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`; }
-chart.subscribeCrosshairMove(p => { legend(p && p.point && p.time != null ? p : null); });
+chart.subscribeCrosshairMove(p => { const q = p && p.point && p.time != null ? p : null; legend(q); explain(hovering && q ? findBar(q.time - shift) : null); });
 let day = null;
 function updateHeader() {
   const last = lastTradePx != null ? lastTradePx : bars.length ? bars[bars.length - 1].c : null;
@@ -306,7 +413,7 @@ function updateHeader() {
     $('hRange').textContent = `24h H ${fmt(Math.max(day.high, last))} · L ${fmt(Math.min(day.low, last))} · Vol ${fmtV(day.volume)}`;
   }
 }
-setInterval(() => { if (!hovering) legend(null); }, 1000);
+setInterval(() => { if (!hovering) { legend(null); explain(null); } }, 1000);
 
 /* ---------- fetching ---------- */
 async function getOnce(url, ms) {
