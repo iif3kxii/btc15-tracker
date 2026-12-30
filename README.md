@@ -19,3 +19,8 @@ Gold (KXGOLD15M): settles on the close of the 1-minute Pyth GOLD candle at the w
 ## 15 min Polymarket gold tab
 
 Tracks Polymarket's Gold Up or Down 15m markets (xau-updown-15m-<start>). Each window settles Up if gold's price on Chainlink's XAU/USD data stream at the end is at or above the price at the start (no averaging). The price to beat and final price come from Polymarket's market data (Gamma eventMetadata). Chainlink's gold stream isn't readable from the page, so the live price is PAX Gold from Coinbase and Kraken, shifted to Polymarket's numbers. Markets run Sunday evening to Friday with a daily break 5:00 to 6:15 PM ET. Read-only.
+
+
+## Live chart (chart.html)
+
+A TradingView-style candlestick chart at `chart.html` (linked as "Live chart" on the main page). Candles update with every trade from Coinbase's public trade feed (Kraken as a switch), history comes from the exchange's candle API, and older candles load as you scroll left (Coinbase). Timeframes 1m to 1W, candle / hollow / Heikin Ashi / bars / line / area, volume, EMA 9/21, SMA 50/200, Bollinger, VWAP, RSI 14, and a "15-min windows" line that holds each Kalshi-style 15-minute window's opening price. Uses TradingView's open-source Lightweight Charts library (lib/, Apache 2.0). Read-only.

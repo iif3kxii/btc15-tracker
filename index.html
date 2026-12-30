@@ -83,7 +83,7 @@ button{font:inherit;background:#0f141b;color:var(--ink);border:1px solid var(--l
 </head>
 <body>
 <div class="ver" id="pageVer">Page version: Dec 28, 9:30 PM ET</div>
-<nav class="views" aria-label="Market type"><a href="?v=k15" data-v="k15" class="on">15 min Kalshi</a><a href="?v=pm5" data-v="pm5">5 min Polymarket</a><a href="?v=pmg" data-v="pmg">15 min Polymarket gold</a></nav>
+<nav class="views" aria-label="Market type"><a href="?v=k15" data-v="k15" class="on">15 min Kalshi</a><a href="?v=pm5" data-v="pm5">5 min Polymarket</a><a href="?v=pmg" data-v="pmg">15 min Polymarket gold</a><a href="chart.html">Live chart</a></nav>
 <div class="duo">
 <main>
   <div class="row" style="justify-content:space-between">
@@ -1718,7 +1718,7 @@ pollPM().then(fillHist);addEventListener('resize',render);
 
 
 /* ---------- top tabs: 15 min Kalshi / 5 min Polymarket ---------- */
-(function(){const v=document.querySelectorAll('.views a'),duo=document.querySelector('.duo'),pm=document.getElementById('pm5'),pg=document.getElementById('pmg');
+(function(){const v=document.querySelectorAll('.views a[data-v]'),duo=document.querySelector('.duo'),pm=document.getElementById('pm5'),pg=document.getElementById('pmg');
  function show(k){duo.style.display=k==='k15'?'':'none';pm.style.display=k==='pm5'?'block':'none';pg.style.display=k==='pmg'?'block':'none';v.forEach(a=>a.classList.toggle('on',a.dataset.v===k));try{localStorage.setItem('k15_view',k)}catch(e){}dispatchEvent(new Event('resize'))}
  v.forEach(a=>a.addEventListener('click',e=>{e.preventDefault();show(a.dataset.v)}));
  const q=new URLSearchParams(location.search);let k=q.get('v')||(q.get('c')?'k15':null);if(!k)try{k=localStorage.getItem('k15_view')}catch(e){}
