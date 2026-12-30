@@ -78,6 +78,7 @@ footer a{color:var(--mute)}
   <span class="sep"></span>
   <button id="patBtn" type="button">Patterns</button>
   <button id="guideBtn" type="button">Candle guide</button>
+  <select id="sigSel" aria-label="Buy and sell signals"><option value="off">Signals: off</option><option value="ema">Signals: EMA 9/21 cross</option><option value="rsi">Signals: RSI 30/70</option><option value="macd">Signals: MACD cross</option></select>
   <span class="sep"></span>
   <select id="srcSel" aria-label="Data source"><option value="cb">Coinbase</option><option value="kr">Kraken</option></select>
   <select id="tzSel" aria-label="Time zone"><option value="local">Local time</option><option value="utc">UTC</option></select>
@@ -94,6 +95,8 @@ footer a{color:var(--mute)}
 <script src="lib/lightweight-charts.standalone.production.js"></script>
 <script src="lib/patterns.js"></script>
 <script src="lib/pattern-stats.js"></script>
+<script src="lib/signals.js"></script>
+<script src="lib/signal-stats.js"></script>
 <script>
 (function(){
 'use strict';
@@ -125,6 +128,9 @@ const st = {
   pat: store('pat') !== '0'
 };
 const CP = window.CandlePatterns, CS = window.CandleStats || {};
+const TSG = window.TradeSignals, SS = window.SignalStats || {};
+st.sig = store('sig') || 'ema';
+if (!TSG || !TSG.S[st.sig]) st.sig = 'off';
 if (!SYMS[st.sym]) st.sym = 'BTC';
 if (!TFS.some(t => t.k === st.tf)) st.tf = '1m';
 
@@ -308,6 +314,7 @@ let patMode = st.pat ? (store('patMode') || 'all') : 'off';
 function drawPatterns() {
   patAt = new Array(bars.length).fill(null);
   for (let i = 0; i < bars.length - 1; i++) patAt[i] = CP.detect(bars, i);
+  sigAt = st.sig !== 'off' && TSG && bars.length > 1 ? TSG.compute(bars.slice(0, -1), st.sig) : [];
   if (!marks) return;
   const m = [];
   if (patMode !== 'off') for (let i = 0; i < bars.length - 1; i++) {
@@ -319,7 +326,36 @@ function drawPatterns() {
     m.push({time: disp(bars[i].t), position: P.dir > 0 ? 'belowBar' : 'aboveBar', shape: P.dir > 0 ? 'arrowUp' : 'arrowDown',
       color: real > 0 ? UP : real < 0 ? DN : '#6b7685', text: P.code, size: 0.6});
   }
+  for (let i = 0; i < sigAt.length; i++) if (sigAt[i]) m.push({time: disp(bars[i].t), position: sigAt[i] > 0 ? 'belowBar' : 'aboveBar', shape: sigAt[i] > 0 ? 'arrowUp' : 'arrowDown',
+    color: sigAt[i] > 0 ? '#2962ff' : '#ff9800', text: sigAt[i] > 0 ? 'BUY' : 'SELL', size: 1.2});
+  m.sort((a, b) => a.time - b.time);
   marks.setMarkers(m);
+}
+let sigAt = [];
+const pct2 = x => (x >= 0 ? '+' : '') + (x * 100).toFixed(2) + '%';
+function sigVerdict(key) {
+  const T = SS[st.tf], o = T && T.s[key]; if (!o || !o.trades) return null;
+  const fee = 0.002;
+  const next = o.nf ? o.right / o.nf : 0;
+  let v;
+  if (o.trades < 30) v = 'Too few trades to judge.';
+  else if (o.avg <= 0) v = 'It lost money after fees, so it is not an edge on this timeframe.';
+  else if (o.grossA - fee > 0 && o.grossB - fee > 0) v = `It made money after fees in both halves, but on only ${o.trades} trades, and Bitcoin's long rise helps trend rules like this, so it may not repeat.`;
+  else v = 'It made money in one half of the data and lost in the other, so treat it as luck.';
+  return {o, next, text: `On ${st.tf} BTC candles (${T.from} to ${T.to}), the next candle went the signal's way ${pct(next)} of the time (${o.sig.toLocaleString()} signals). Trading each signal until the next one (long after BUY, short after SELL) averaged ${pct2(o.avg)} a trade after a 0.1% fee each way, and ${pct(o.win)} of trades made money. ${v}`};
+}
+function sigLine(liveI) {
+  if (st.sig === 'off' || !TSG) return '';
+  const S = TSG.S[st.sig], v = sigVerdict(st.sig);
+  let last = -1; for (let i = sigAt.length - 1; i >= 0; i--) if (sigAt[i]) { last = i; break; }
+  let h = `<div style="margin-top:4px"><span class="h">Signals: ${S.name}.</span> <span class="k">${S.how}</span></div>`;
+  if (last >= 0) { const b = bars[last], now = bars[bars.length - 1].c, side = sigAt[last], ch = side > 0 ? now / b.c - 1 : 1 - now / b.c;
+    const d = new Date(disp(b.t) * 1000).toISOString().slice(5, 16).replace('T', ' ');
+    h += `<div>Last signal: <b style="color:${side > 0 ? '#2962ff' : '#ff9800'}">${side > 0 ? 'BUY' : 'SELL'}</b> at ${d}${shift ? '' : ' UTC'}, price ${fmt(b.c)}. Since then that side is ${pct2(ch)} before fees.</div>`; }
+  if (liveI != null && bars.length > 30) { const f = TSG.compute(bars, st.sig), x = f[bars.length - 1];
+    if (x) h += `<div>If this candle closed now it would give a <b>${x > 0 ? 'BUY' : 'SELL'}</b>. It only counts once the candle closes.</div>`; }
+  if (v) h += `<div class="lean0">${v.text}${st.sym !== 'BTC' ? ` (measured on BTC, not ${st.sym})` : ''}</div>`;
+  return h;
 }
 function explain(i) {
   const box = $('explain'); if (!bars.length) { box.innerHTML = ''; return; }
@@ -337,6 +373,7 @@ function explain(i) {
       if (v) h += `<div class="${v.lean ? '' : 'lean0'}">${v.text}${other}</div>`;
       h += `<div class="k">A forming candle can still change shape before it closes.</div>`; }
     else h += `<div class="k">No named pattern if it closed now. Tap or hover a past candle to see what it was.</div>`;
+    h += sigLine(i);
   } else {
     const k = patAt[i];
     const d = new Date(disp(x.t) * 1000), when = d.toISOString().slice(5, 16).replace('T', ' ');
@@ -345,6 +382,7 @@ function explain(i) {
       if (v) h += `<div class="${v.lean ? '' : 'lean0'}">${v.text}${other}</div>`;
       const nx = bars[i + 1]; if (nx && nx.c !== x.c && P.dir) h += `<div class="k">This time the next candle ${nx.c > x.c ? 'closed higher' : 'closed lower'}.</div>`; }
     else { const r = CP.read(x); h += `<div><span class="h">No named pattern</span> <span class="k">· ${when}</span></div><div>${r.text.replace(' so far', '').replace('price is', 'it closed')}</div>`; }
+    if (sigAt[i]) h += `<div><b style="color:${sigAt[i] > 0 ? '#2962ff' : '#ff9800'}">${sigAt[i] > 0 ? 'BUY' : 'SELL'} signal</b> on this candle (${TSG.S[st.sig].name}).${bars[i + 1] && bars[i + 1].c !== x.c ? ` The next candle ${bars[i + 1].c > x.c ? 'closed higher' : 'closed lower'}.` : ''}</div>`;
   }
   box.innerHTML = h;
 }
@@ -358,6 +396,11 @@ function drawGuide() {
     const tag = P.dir > 0 ? `<span class="tag" style="background:rgba(38,166,154,.2);color:${UP}">${P.code} ▲</span>` : P.dir < 0 ? `<span class="tag" style="background:rgba(239,83,80,.2);color:${DN}">${P.code} ▼</span>` : `<span class="tag" style="background:#2a3240">${P.code}</span>`;
     h += `<tr><td>${tag}<b>${P.name}</b></td><td>${P.meaning}</td><td>${v ? v.text : 'Not measured.'}</td></tr>`; }
   h += `</table>`;
+  h += `<h2 style="margin-top:14px">Buy and sell signals · ${st.tf}</h2><div>Each rule was tested on the same Bitcoin data: every signal traded from its candle close to the next opposite signal, long after BUY and short after SELL, with a 0.1% fee each way (most retail accounts pay more). "Next candle" is what matters for an up or down market.</div>`;
+  h += `<table><tr><th>Rule</th><th>Next candle right</th><th>Per trade after fees</th><th>Trades that made money</th></tr>`;
+  for (const k of TSG.KEYS) { const T = SS[st.tf], o = T && T.s[k]; if (!o) continue;
+    h += `<tr><td><b>${TSG.S[k].name}</b><div class="k">${TSG.S[k].how}</div></td><td>${pct(o.nf ? o.right / o.nf : 0)}<div class="k">${o.sig.toLocaleString()} signals</div></td><td>${pct2(o.avg)}<div class="k">before fees ${pct2(o.gross)}</div></td><td>${pct(o.win)}</td></tr>`; }
+  h += `</table><div class="k" style="margin-top:6px">A rule that is right about half the time and makes about 0% before fees has no edge: the fee is what decides the result.</div>`;
   $('guideBody').innerHTML = h;
 }
 $('guideBtn').onclick = () => { drawGuide(); $('guide').style.display = 'flex'; };
@@ -366,6 +409,7 @@ $('guide').onclick = e => { if (e.target.id === 'guide') $('guide').style.displa
 function drawPatBtn() { const b = $('patBtn'); b.textContent = patMode === 'all' ? 'Patterns: all' : patMode === 'held' ? 'Patterns: held up' : 'Patterns: off'; b.classList.toggle('on', patMode !== 'off'); }
 $('patBtn').onclick = () => { patMode = patMode === 'all' ? 'held' : patMode === 'held' ? 'off' : 'all'; store('patMode', patMode); store('pat', patMode === 'off' ? '0' : '1'); drawPatBtn(); drawPatterns(); };
 drawPatBtn();
+$('sigSel').value = st.sig; $('sigSel').onchange = e => { st.sig = e.target.value; store('sig', st.sig); drawPatterns(); explain(null); };
 
 /* ---------- legend / header ---------- */
 let hovering = false;
